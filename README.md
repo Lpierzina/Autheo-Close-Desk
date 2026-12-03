@@ -42,7 +42,7 @@ End-to-end tests use installed Google Chrome, or `npx playwright install chromiu
 
 ## Deploy
 
-For Free only, deploy `out/` to a static host. For Professional, build and run the Node service. It binds to `0.0.0.0` and uses `PORT` (default 3000). Set values from [`.env.example`](.env.example) in DevHub or `.env` for local Node commands. Nothing needs to be configured to run Free. Use explicit `npm run db:check`, `npm run db:migrate`, and `npm run db:status` to manage the account database.
+For Free only, deploy `out/` to a static host. For Professional, build and run the Node service. It binds to `0.0.0.0` by default and uses `PORT` (default 3000). Set runtime values from [`.env.example`](.env.example) in DevHub. `npm start` does not load `.env`; to use that file locally, run `node --env-file=.env scripts/serve.mjs` directly. Nothing needs to be configured to run Free. Use explicit `npm run db:check`, `npm run db:migrate`, and `npm run db:status` to manage the account database.
 
 - [Autheo DevHub deployment and promotion](docs/DEVHUB_DEPLOYMENT.md)
 - [PostgreSQL connection, migrations and rollback](docs/DATABASE_SETUP.md)
