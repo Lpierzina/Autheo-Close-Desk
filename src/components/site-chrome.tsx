@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useAccount } from "@/account/provider";
 import { isEmptySession } from "@/session/engine";
 import { useSession } from "@/session/store";
 import { Brand } from "./brand";
 import { ThemeToggle } from "./theme-toggle";
 import { cx } from "./ui";
 
-/** On the narrowest phones only the workspace link stays in the header; the file guide is still in the footer. */
+/** The mobile header keeps the workspace/account links; the guide remains in the footer. */
 const NAV = [
   { href: "/reconcile", label: "Reconcile", compact: true },
   { href: "/guide", label: "File guide", compact: false },
@@ -19,26 +20,28 @@ const matches = (pathname: string, href: string) => pathname === href || pathnam
 export function SiteHeader() {
   const pathname = usePathname();
   const { state } = useSession();
+  const { status, accountId } = useAccount();
   const inProgress = !isEmptySession(state);
 
   return (
     <header className="border-b border-line bg-header">
-      <div className="mx-auto flex h-14 max-w-[1440px] items-center gap-1.5 px-3 sm:gap-4 sm:px-6">
+      <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-1.5 px-3 pt-2 sm:h-14 sm:flex-nowrap sm:gap-4 sm:px-6 sm:pt-0">
         <Link prefetch={false} href="/" aria-label="Autheo Close Desk home" className="shrink-0 rounded-md">
           <Brand />
         </Link>
-        <nav aria-label="Primary" className="ml-auto">
+        <nav aria-label="Primary" className="order-last basis-full sm:order-none sm:ml-auto sm:basis-auto">
           <ul className="flex items-center gap-0.5 sm:gap-1">
-            {NAV.map((item) => {
+            {[...NAV, { href: "/deals", label: "My Deals", compact: true },
+              { href: "/account", label: accountId || status === "signed-in" ? "Account" : "Sign in", compact: true }].map((item) => {
               const active = matches(pathname, item.href);
               return (
-                <li key={item.href} className={item.compact ? undefined : "max-[359px]:hidden"}>
+                <li key={item.href} className={item.compact ? undefined : "max-sm:hidden"}>
                   <Link
                     prefetch={false}
                     href={item.href}
                     aria-current={active ? "page" : undefined}
                     className={cx(
-                      "flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-2 text-[13px] font-medium transition-colors sm:gap-2 sm:px-3",
+                      "flex items-center gap-1.5 whitespace-nowrap rounded-md px-1.5 py-2 text-xs font-medium transition-colors sm:gap-2 sm:px-3 sm:text-[13px]",
                       active ? "bg-paper-2 text-ink" : "text-ink-2 hover:bg-paper-2 hover:text-ink",
                     )}
                   >
@@ -55,7 +58,7 @@ export function SiteHeader() {
             })}
           </ul>
         </nav>
-        <ThemeToggle />
+        <div className="ml-auto sm:ml-0"><ThemeToggle /></div>
       </div>
     </header>
   );
@@ -69,7 +72,10 @@ export function SiteFooter() {
           Autheo Close Desk is an off-chain reconciliation tool. It produces a reviewed register export for your administrator, not the official legal
           register, and it never moves money, issues units or initiates a refund.
         </p>
-        <ul className="flex items-center gap-4">
+        <ul className="flex flex-wrap items-center gap-4">
+          <li><Link prefetch={false} href="/#pricing" className="rounded underline-offset-2 hover:text-ink hover:underline">Pricing</Link></li>
+          <li><Link prefetch={false} href="/#privacy" className="rounded underline-offset-2 hover:text-ink hover:underline">Privacy and security</Link></li>
+          <li><Link prefetch={false} href="/account/#billing" className="rounded underline-offset-2 hover:text-ink hover:underline">Billing</Link></li>
           <li>
             <Link prefetch={false} href="/guide" className="rounded underline-offset-2 hover:text-ink hover:underline">
               File guide

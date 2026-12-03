@@ -17,10 +17,11 @@ const read = (file: string) => readFileSync(file, "utf8");
 const relative = (file: string) => path.relative(root, file);
 
 /**
- * The one file allowed to use browser storage. It keeps the Light or Dark theme choice
- * and nothing else; the tests at the end of this file hold it to that.
+ * The only application use of Web Storage. Private persistence uses the vault's
+ * encrypted IndexedDB adapter instead.
  */
 const THEME_PREFERENCE = "src/theme/preference.ts";
+const ACCOUNT_API = "src/account/provider.tsx";
 
 /**
  * Anything that could carry deal data out of the tab, or keep it after the tab closes.
@@ -44,8 +45,8 @@ const FORBIDDEN: { name: string; pattern: RegExp }[] = [
   { name: "remote URL", pattern: /["'`(]https?:\/\// },
 ];
 
-describe("the app has no way to send or keep deal data", () => {
-  it("uses no network, storage or server API anywhere in src/", () => {
+describe("private deal processing stays within browser-only boundaries", () => {
+  it("allows network only at the account boundary and IndexedDB only in the vault", () => {
     const found: string[] = [];
     for (const file of sources) {
       const lines = read(file).split("\n");
@@ -53,6 +54,8 @@ describe("the app has no way to send or keep deal data", () => {
         if (/^\s*(\/\/|\*|\/\*)/.test(line)) return;
         for (const { name, pattern } of FORBIDDEN) {
           if (name === "localStorage" && relative(file) === THEME_PREFERENCE) continue;
+          if (name === "fetch" && relative(file) === ACCOUNT_API) continue;
+          if (name === "indexedDB" && relative(file).startsWith("src/vault/")) continue;
           if (pattern.test(line)) found.push(`${relative(file)}:${index + 1} uses ${name}`);
         }
       });
@@ -60,18 +63,20 @@ describe("the app has no way to send or keep deal data", () => {
     expect(found).toEqual([]);
   });
 
-  it("has no API routes, middleware, database code or server-only modules", () => {
+  it("has no Next API routes, middleware, database code or server-only modules", () => {
     for (const gone of ["src/app/api", "src/server", "src/proxy.ts", "src/middleware.ts", "db", "pages/api"]) {
       expect(existsSync(path.join(root, gone)), gone).toBe(false);
     }
     expect(sources.filter((file) => /route\.tsx?$/.test(file)).map(relative)).toEqual([]);
   });
 
-  it("depends on no account, database, analytics or error-reporting package", () => {
+  it("depends on no analytics or error-reporting package, and does not import server SDKs in the browser", () => {
     const pkg = JSON.parse(read(path.join(root, "package.json"))) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
     const names = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
-    const banned = /clerk|^pg$|@types\/pg|server-only|sentry|posthog|segment|datadog|logrocket|fullstory|hotjar|analytics|speed-insights|gtag|mixpanel|amplitude|bugsnag|rollbar/i;
+    const banned = /sentry|posthog|segment|datadog|logrocket|fullstory|hotjar|analytics|speed-insights|gtag|mixpanel|amplitude|bugsnag|rollbar/i;
     expect(names.filter((name) => banned.test(name))).toEqual([]);
+    expect(sources.filter((file) => /^\s*(?:import|export).*(?:["'](?:@clerk\/backend|pg|stripe|node:|server-only)|\bserver\/)/m.test(read(file))).map(relative)).toEqual([]);
+    expect(read(path.join(root, ACCOUNT_API))).not.toMatch(/@\/(?:vault|session|domain|professional)\//);
   });
 
   it("builds as a static export", () => {
@@ -92,14 +97,14 @@ describe("the app has no way to send or keep deal data", () => {
   });
 });
 
-describe("the theme preference is the only thing kept in the browser", () => {
+describe("the theme preference does not touch deal data", () => {
   const source = read(path.join(root, THEME_PREFERENCE));
 
   it("cannot reach deal data: it imports nothing, and the session and domain code do not import it", () => {
     expect(source).not.toMatch(/^\s*import\b/m);
     expect(source).not.toMatch(/\brequire\s*\(/);
     const importers = sources.filter((file) => /theme\/preference/.test(read(file))).map(relative);
-    expect(importers.sort()).toEqual(["src/app/layout.tsx", "src/components/theme-toggle.tsx"]);
+    expect(importers.sort()).toEqual(["src/app/layout.tsx", "src/components/professional/account-page.tsx", "src/components/theme-toggle.tsx"]);
   });
 
   it("writes one entry, under one key, holding only the word light or dark", () => {

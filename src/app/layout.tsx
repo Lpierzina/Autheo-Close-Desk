@@ -5,7 +5,7 @@ import type { ReactNode } from "react";
 import faviconDark from "@/assets/brand/favicon-dark.png";
 import faviconLight from "@/assets/brand/favicon-light.png";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
-import { SessionProvider } from "@/session/store";
+import { AppProviders } from "@/components/professional/providers";
 import { THEME_INIT_SCRIPT } from "@/theme/preference";
 import policy from "../../security-headers.json";
 
@@ -25,8 +25,8 @@ export const metadata: Metadata = {
 };
 
 /**
- * Shipped in the page itself, so it applies on any static host: scripts, styles, fonts and
- * requests are limited to this site, and nothing on the page can post a form anywhere.
+ * The static, Free-only fallback limits requests to this site. The Node service tightens
+ * inline scripts to build hashes and adds the configured Clerk API to connect-src.
  * `next dev` needs eval and a websocket for hot reload, so the policy is production-only.
  */
 const contentSecurityPolicy = policy.contentSecurityPolicy.join("; ");
@@ -46,13 +46,13 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         >
           Skip to content
         </a>
-        <SessionProvider>
+        <AppProviders>
           <SiteHeader />
           <div id="main" className="flex-1">
             {children}
           </div>
           <SiteFooter />
-        </SessionProvider>
+        </AppProviders>
       </body>
     </html>
   );

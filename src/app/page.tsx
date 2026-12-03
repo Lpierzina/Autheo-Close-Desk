@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, Banknote, FileSignature, PieChart } from "lucide-react";
 import { PrivacyNote } from "@/components/notes";
+import { Pricing } from "@/components/pricing";
 import { StartActions } from "@/components/start-actions";
 import { Pill, cx } from "@/components/ui";
 import { explainRow } from "@/domain/explain";
@@ -179,6 +180,8 @@ export default function HomePage() {
           </div>
         </div>
       </section>
+
+      <Pricing />
 
       <section aria-labelledby="tokenization-heading" className="mx-auto max-w-[1200px] px-4 py-10 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-x-8 gap-y-3 rounded-lg border border-dashed border-line-strong px-5 py-4">
