@@ -248,7 +248,8 @@ test("mock Clerk SDK + mock account API: Professional vault, local branded PDF a
   await page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: /^Reconcile/ }).click();
   await expect(page.getByLabel("Deal name")).toHaveValue("");
   await page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "My Deals" }).click();
-  await expect(page.getByRole("status")).toContainText("Sign in with a Professional account");
+  await expect(page.getByRole("heading", { name: "My Deals" })).toBeVisible();
+  await expect(page.getByText("Sign in with a Professional account to open your encrypted vault.")).toBeVisible();
   await expect(page.getByText(deal.dashboardName, { exact: true })).toHaveCount(0);
   await mock.assertTraffic(deal.canaries, { subscriptionChecked: true });
 });
