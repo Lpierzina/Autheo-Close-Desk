@@ -4,22 +4,28 @@
   "private": true,
   "description": "Autheo Close Desk: a browser-only reconciliation of subscriptions, cleared funding and approved allocations that produces a reviewed ownership register export.",
   "engines": {
-    "node": ">=20.9.0"
+    "node": "22.x"
   },
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "node scripts/serve.mjs",
+    "dev": "NEXT_TELEMETRY_DISABLED=1 next dev",
+    "build": "NEXT_TELEMETRY_DISABLED=1 next build",
+    "start": "node --env-file-if-exists=.env scripts/serve.mjs",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:scale": "SCALE=1 vitest run tests/perf --disable-console-intercept",
     "test:e2e": "playwright test",
-    "check": "npm run lint && npm run typecheck && npm test && npm run build && npm run test:e2e",
+    "check": "npm run lint && npm run typecheck && npm test && npm run test:api && npm run build && npm run test:e2e",
     "fixtures:generate": "tsx scripts/generate-fixtures.ts",
-    "assets:brand": "node scripts/build-brand-assets.mjs"
+    "assets:brand": "node scripts/build-brand-assets.mjs",
+    "db:check": "node --env-file-if-exists=.env scripts/db.mjs check",
+    "db:migrate": "node --env-file-if-exists=.env scripts/db.mjs migrate",
+    "db:status": "node --env-file-if-exists=.env scripts/db.mjs status",
+    "test:api": "node --test tests/server/*.test.mjs"
   },
   "dependencies": {
+    "@clerk/backend": "^3.35.1",
+    "@clerk/clerk-js": "^6.50.0",
     "@fontsource-variable/inter": "^5.3.0",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^22.19.0",
@@ -27,10 +33,13 @@
     "@types/react-dom": "^19.3.0",
     "csv-parse": "^7.0.3",
     "decimal.js": "^10.6.0",
+    "jspdf": "^4.2.1",
     "lucide-react": "^1.75.0",
     "next": "16.4.6",
+    "pg": "^8.23.1",
     "react": "~19.3.1",
     "react-dom": "~19.3.1",
+    "stripe": "^23.2.0",
     "tailwindcss": "^4.3.5",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3"
@@ -41,5 +50,10 @@
     "eslint-config-next": "16.4.6",
     "sharp": "0.35.5",
     "vitest": "^5.1.1"
+  },
+  "overrides": {
+    "ws": "^8.23.1",
+    "cross-spawn": "^7.1.0",
+    "@stablelib/ed25519": "^2.1.1"
   }
 }

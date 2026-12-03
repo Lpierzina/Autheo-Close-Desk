@@ -8,6 +8,7 @@ next-env.d.ts
 *.tsbuildinfo
 .env
 .env.*
+!.env.example
 .DS_Store
 npm-debug.log*
 /tmp/
