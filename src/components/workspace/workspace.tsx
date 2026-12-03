@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useId, useRef, useState } from "react";
 import { AlertTriangle, ArrowRight, Check, CheckCircle2, Circle, Eraser, X } from "lucide-react";
 import { formatMoney, formatUnits } from "@/domain/money";
@@ -8,6 +9,8 @@ import { plural } from "@/lib/format";
 import { isEmptySession, setDeal, type SessionState, type SessionView } from "@/session/engine";
 import { SAMPLE_CORRECTION_FILES, isSampleSession, stageSampleCorrections } from "@/session/sample";
 import { useSession } from "@/session/store";
+import { useAccount } from "@/account/provider";
+import { useVault } from "@/vault/provider";
 import { ConfirmDialog } from "../confirm-dialog";
 import { SessionNote } from "../notes";
 import { Button, Callout, cx, inputClass } from "../ui";
@@ -19,6 +22,10 @@ import { STEPS, type Step } from "./shared";
 
 const GUIDED_ROW = "SUB-1012::CLASS A";
 const CLEARED_BY_CORRECTION = "SUB-1031::CLASS B";
+const ProfessionalReports = dynamic(() => import("../professional/reports").then((entry) => entry.ProfessionalReports), {
+  ssr: false,
+  loading: () => <p role="status" className="text-sm text-ink-2">Loading Professional reports…</p>,
+});
 
 function Stepper({ step, onStep, state, view }: { step: Step; onStep: (step: Step) => void; state: SessionState; view: SessionView }) {
   const open = view.openBlockers + view.openReviews;
@@ -397,7 +404,14 @@ function DealFields() {
 }
 
 export function Workspace() {
+  const { sessionGeneration } = useVault();
+  return <WorkspaceEditor key={sessionGeneration} />;
+}
+
+function WorkspaceEditor() {
   const { state, view, run, clear } = useSession();
+  const { professional } = useAccount();
+  const { detach } = useVault();
   const [step, setStep] = useState<Step>(() => (state.batches.length > 0 ? "review" : "select"));
   const [status, setStatus] = useState<StatusFilter>("all");
   const [selection, setSelection] = useState<{ key: string } | { subscriptionId: string } | null>(null);
@@ -414,6 +428,12 @@ export function Workspace() {
     const wanted = idKey(selection.subscriptionId);
     selectedKey = rows.find((row) => row.kind !== "funding" && row.subscriptionId !== null && idKey(row.subscriptionId) === wanted)?.key ?? null;
   }
+
+  useEffect(() => {
+    if (!professional || window.location.hash !== "#professional-reports") return;
+    const timer = window.setTimeout(() => setStep("export"), 0);
+    return () => window.clearTimeout(timer);
+  }, [professional]);
 
   useEffect(() => {
     if (!notice) return;
@@ -512,7 +532,10 @@ export function Workspace() {
         />
       ) : null}
 
-      {step === "export" ? <ExportStep onResolve={() => { setSelection(null); go("resolve"); }} onSelectFiles={() => go("select")} onNotice={setNotice} /> : null}
+      {step === "export" ? <>
+        <ExportStep onResolve={() => { setSelection(null); go("resolve"); }} onSelectFiles={() => go("select")} onNotice={setNotice} />
+        {professional && <ProfessionalReports />}
+      </> : null}
 
       <ConfirmDialog
         open={clearing}
@@ -523,6 +546,7 @@ export function Workspace() {
         onConfirm={() => {
           setClearing(false);
           clear();
+          detach();
           setSelection(null);
           setStatus("all");
           setStep("select");

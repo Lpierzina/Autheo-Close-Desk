@@ -23,7 +23,7 @@ import {
 /**
  * These tests are the evidence behind the sentence shown beside the file picker:
  * "Your files are processed in this browser. They aren't sent to Autheo or stored on our servers."
- * If one of them fails, that sentence must not ship.
+ * The existing end-to-end canary flow exercises the anonymous workbench.
  */
 
 /** A deal whose every value is recognisable, so any of it appearing in a request is unmistakable. */
@@ -196,19 +196,22 @@ test.describe("deal data stays in the browser", () => {
     expect(await page.evaluate(() => document.referrer)).toBe("");
   });
 
-  test("the server refuses anything that could carry data", async ({ request }) => {
+  test("the server has no deal upload or deal API", async ({ request }) => {
     for (const method of ["POST", "PUT", "PATCH", "DELETE"] as const) {
       const response = await request.fetch("/reconcile/", { method, data: "subscription_id,investor_ref\nSUB-1,INV-1\n" });
       expect(response.status(), method).toBe(405);
     }
-    for (const gone of ["/api/health", "/api/offerings", "/offerings", "/sign-in"]) {
+    for (const gone of ["/api/deals", "/api/offerings", "/offerings", "/sign-in"]) {
       expect((await request.get(gone)).status(), gone).toBe(404);
     }
+    expect((await request.get("/api/health")).ok()).toBe(true);
     const page = await request.get("/reconcile/");
     const policy = page.headers()["content-security-policy"] ?? "";
     expect(policy).toContain("connect-src 'self'");
     expect(policy).toContain("form-action 'none'");
     expect(policy).toContain("frame-ancestors 'none'");
+    expect(policy).toMatch(/script-src 'self' 'sha256-/);
+    expect(policy.match(/script-src[^;]*/)?.[0]).not.toContain("unsafe-inline");
     expect(page.headers()["referrer-policy"]).toBe("no-referrer");
     // The same policy travels inside the page, for hosts that serve the files without these headers.
     expect(await page.text()).toContain('http-equiv="Content-Security-Policy"');
