@@ -17,8 +17,8 @@ function integerSetting(env, name, fallback, min, max) {
   return value;
 }
 
-export function createPool(env = process.env, connectionString = env.DATABASE_URL) {
-  if (!connectionString) throw configError("Set DATABASE_URL (or DATABASE_MIGRATION_URL for migrations).");
+export function createPool(env = process.env, connectionString = env.DATABASE_URL, { queryTimeout } = {}) {
+  if (!connectionString) throw configError("Set DATABASE_URL.");
 
   let url;
   try {
@@ -90,6 +90,8 @@ export function createPool(env = process.env, connectionString = env.DATABASE_UR
     max: integerSetting(env, "DATABASE_POOL_MAX", 5, 1, 100),
     connectionTimeoutMillis: integerSetting(env, "DATABASE_CONNECT_TIMEOUT_MS", 5000, 1, 60000),
     idleTimeoutMillis: 10000,
+    keepAlive: true,
+    ...(queryTimeout ? { query_timeout: queryTimeout } : {}),
   });
   // An idle client can error independently of any request. Do not exit the
   // server or log driver details (which may contain connection information).

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, it } from "vitest";
@@ -11,6 +11,7 @@ const exec = promisify(execFile);
 const script = fileURLToPath(new URL("../../scripts/db.mjs", import.meta.url));
 const filename = "0001_phase1_accounts.sql";
 const migration = new URL(`../../migrations/${filename}`, import.meta.url);
+const migrationDir = new URL("../../migrations/", import.meta.url);
 const columns = {
   users: ["id", "clerk_user_id", "account_status", "created_at", "updated_at"],
   subscriptions: ["id", "user_id", "billing_provider_customer_id", "billing_provider_subscription_id", "plan_identifier",
@@ -24,6 +25,11 @@ const columns = {
 
 function run(command: string, env: NodeJS.ProcessEnv) {
   return exec(process.execPath, [script, command], { env, timeout: 20_000 });
+}
+
+async function expectedHistory(status: "applied" | "pending") {
+  const files = (await readdir(migrationDir)).filter((name) => name.endsWith(".sql")).sort();
+  return files.map((name) => `${status} ${name}`).join("\n");
 }
 
 describe("Phase 1 database setup", () => {
@@ -72,6 +78,13 @@ describe("Phase 1 database setup", () => {
     await expect(result).rejects.toMatchObject({ code: 1, stderr: expect.stringMatching(/^db:check: PostgreSQL sslmode/) });
     await expect(result).rejects.toHaveProperty("stderr", expect.not.stringContaining("never-display-this"));
   });
+
+  it("does not fall back to the runtime credential for migrations or history", async () => {
+    for (const command of ["migrate", "status"]) {
+      await expect(run(command, { ...process.env, DATABASE_URL: "invalid", DATABASE_MIGRATION_URL: "" }))
+        .rejects.toMatchObject({ code: 1, stderr: `db:${command}: Set DATABASE_MIGRATION_URL for this command.\n` });
+    }
+  });
 });
 
 const localPostgres = process.env.PHASE1_TEST_DATABASE_URL;
@@ -87,7 +100,7 @@ async function withDatabase(test: (context: { admin: ReturnType<typeof createPoo
     url.pathname = `/${name}`;
     const admin = createPool(env, url.href);
     try {
-      await test({ admin, env: { ...env, DATABASE_URL: url.href, DATABASE_MIGRATION_URL: "" } });
+      await test({ admin, env: { ...env, DATABASE_URL: url.href, DATABASE_MIGRATION_URL: url.href } });
     } finally {
       await admin.end();
       await control.query(`DROP DATABASE ${name} WITH (FORCE)`);
@@ -103,25 +116,43 @@ describe.skipIf(!localPostgres)("Phase 1 migrations on a disposable local Postgr
       const readOnlyEnv = { ...env, PGOPTIONS: "-c default_transaction_read_only=on" };
       const migrationEnv = { ...env, DATABASE_URL: "bad-url", DATABASE_MIGRATION_URL: env.DATABASE_URL };
       expect((await run("check", { ...readOnlyEnv, DATABASE_MIGRATION_URL: "bad-url" })).stdout).toContain("read-only");
-      expect((await run("status", { ...migrationEnv, PGOPTIONS: readOnlyEnv.PGOPTIONS })).stdout.trim()).toBe(`pending ${filename}`);
+      expect((await run("status", { ...migrationEnv, PGOPTIONS: readOnlyEnv.PGOPTIONS })).stdout.trim()).toBe(await expectedHistory("pending"));
       expect((await admin.query("SELECT to_regclass('public.schema_migrations') AS ledger")).rows[0].ledger).toBeNull();
 
-      const result = await Promise.all([run("migrate", migrationEnv), run("migrate", env), run("migrate", env)]);
+      // Hold the CLI's actual transaction lock so all three processes reach the
+      // serialization point before any of them can create the ledger.
+      const blocker = await admin.connect();
+      await blocker.query("BEGIN");
+      await blocker.query("SELECT pg_advisory_xact_lock(1129071699, 1146309453)");
+      const concurrent = Promise.all([run("migrate", migrationEnv), run("migrate", env), run("migrate", env)]);
+      try {
+        await expect.poll(async () => (await admin.query(`
+          SELECT count(*)::int AS waiting FROM pg_locks WHERE locktype = 'advisory'
+            AND classid = 1129071699 AND objid = 1146309453 AND objsubid = 2 AND NOT granted
+            AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+        `)).rows[0].waiting).toBe(3);
+        expect((await admin.query("SELECT to_regclass('public.schema_migrations') AS ledger")).rows[0].ledger).toBeNull();
+      } finally {
+        await blocker.query("ROLLBACK");
+        blocker.release();
+      }
+      const result = await concurrent;
       expect(result.map(({ stdout }) => stdout.trim()).sort()).toEqual([
-        "No pending migrations.", "No pending migrations.", `applied ${filename}`,
+        "No pending migrations.", "No pending migrations.", await expectedHistory("applied"),
       ]);
-      expect((await run("status", readOnlyEnv)).stdout.trim()).toBe(`applied ${filename}`);
+      expect((await run("status", readOnlyEnv)).stdout.trim()).toBe(await expectedHistory("applied"));
       const checksum = createHash("sha256").update(await readFile(migration)).digest("hex");
-      expect((await admin.query("SELECT name, checksum FROM public.schema_migrations")).rows).toEqual([{ name: filename, checksum }]);
+      expect((await admin.query("SELECT name, checksum FROM public.schema_migrations WHERE name = $1", [filename])).rows)
+        .toEqual([{ name: filename, checksum }]);
 
       const { rows } = await admin.query(
         "SELECT table_name, array_agg(column_name::text ORDER BY ordinal_position) AS columns FROM information_schema.columns " +
         "WHERE table_schema = 'public' AND table_name <> 'schema_migrations' GROUP BY table_name",
       );
-      expect(Object.fromEntries(rows.map((row: { table_name: string; columns: string[] }) =>
-        [row.table_name, row.columns]))).toEqual(columns);
+      expect(Object.fromEntries(rows.map((row: { table_name: keyof typeof columns; columns: string[] }) =>
+        [row.table_name, row.columns.slice(0, columns[row.table_name].length)]))).toEqual(columns);
 
-      await admin.query("UPDATE public.schema_migrations SET checksum = 'changed'");
+      await admin.query("UPDATE public.schema_migrations SET checksum = 'changed' WHERE name = $1", [filename]);
       for (const command of ["status", "migrate"]) {
         await expect(run(command, env)).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining(`Checksum mismatch for ${filename}`) });
       }
@@ -168,9 +199,135 @@ describe.skipIf(!localPostgres)("Phase 1 migrations on a disposable local Postgr
       await expect(run("migrate", env)).rejects.toMatchObject({ code: 1, stderr: `db:migrate: ${filename} failed (error code 42P07). The migration batch was not committed.\n` });
       const { rows } = await admin.query("SELECT tablename FROM pg_tables WHERE schemaname = 'public'");
       expect(rows).toEqual([{ tablename: "entitlements" }]);
-      expect((await run("status", env)).stdout.trim()).toBe(`pending ${filename}`);
+      expect((await run("status", env)).stdout.trim()).toBe(await expectedHistory("pending"));
       await admin.query("DROP TABLE public.entitlements");
-      expect((await run("migrate", env)).stdout.trim()).toBe(`applied ${filename}`);
+      expect((await run("migrate", env)).stdout.trim()).toBe(await expectedHistory("applied"));
     });
   });
+
+  it("upgrades Phase 1 without replacing users, billing records, preferences or tombstones", async () => {
+    await withDatabase(async ({ admin, env }) => {
+      const sql = await readFile(migration, "utf8");
+      await admin.query(sql);
+      await admin.query(`CREATE TABLE public.schema_migrations (
+        name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now()
+      )`);
+      await admin.query("INSERT INTO public.schema_migrations (name, checksum) VALUES ($1, $2)",
+        [filename, createHash("sha256").update(sql).digest("hex")]);
+      const { rows: [{ id }] } = await admin.query(
+        "INSERT INTO public.users (clerk_user_id) VALUES ('user_legacy') RETURNING id",
+      );
+      await admin.query("INSERT INTO public.users (clerk_user_id, account_status) VALUES ('user_deleted', 'deleted')");
+      await admin.query("INSERT INTO public.user_preferences (user_id, preferences) VALUES ($1, '{\"theme\":\"dark\"}')", [id]);
+      await admin.query(`INSERT INTO public.subscriptions
+        (user_id, billing_provider_customer_id, billing_provider_subscription_id, plan_identifier, subscription_status)
+        VALUES ($1, 'cus_fixture', 'sub_fixture', 'professional', 'active')`, [id]);
+      await run("migrate", env);
+      expect((await run("status", env)).stdout.trim()).toBe(await expectedHistory("applied"));
+      expect((await admin.query(`SELECT u.id, u.primary_email, u.email_verified, u.clerk_created_at, u.first_app_auth_at,
+        s.billing_provider_subscription_id, p.preferences FROM public.users u
+        JOIN public.user_preferences p ON p.user_id = u.id JOIN public.subscriptions s ON s.user_id = u.id
+        WHERE u.clerk_user_id = 'user_legacy'`)).rows).toEqual([{
+        id, primary_email: null, email_verified: false, clerk_created_at: null, first_app_auth_at: null,
+        billing_provider_subscription_id: "sub_fixture", preferences: { theme: "dark" },
+      }]);
+      expect((await admin.query(`SELECT clerk_deleted_at = updated_at AS preserved
+        FROM public.users WHERE clerk_user_id = 'user_deleted'`)).rows).toEqual([{ preserved: true }]);
+    });
+  });
+});
+
+// For the grants test, the disposable cluster must already have the three
+// Close Desk login roles. Their URLs supply credentials, not the database name.
+const roleUrls = [process.env.DATABASE_URL, process.env.DATABASE_MIGRATION_URL, process.env.DATABASE_DIAGNOSTICS_URL];
+
+function useScratchDatabase(roleUrl: string, databaseUrl: string) {
+  const url = new URL(roleUrl);
+  const scratch = new URL(databaseUrl);
+  if (url.hostname !== scratch.hostname || (url.port || "5432") !== (scratch.port || "5432")) {
+    throw new Error("The Close Desk role URLs must point at the same local cluster as PHASE1_TEST_DATABASE_URL.");
+  }
+  url.pathname = scratch.pathname;
+  return url.href;
+}
+
+function applyAdminSql(file: string, adminUrl: string) {
+  const url = new URL(adminUrl);
+  return exec("psql", ["-Xw", "-f", fileURLToPath(new URL(`../../scripts/${file}`, import.meta.url))], {
+    env: {
+      ...process.env,
+      PGHOST: url.hostname.replace(/^\[|\]$/g, ""),
+      PGPORT: url.port || "5432",
+      PGUSER: decodeURIComponent(url.username),
+      PGPASSWORD: decodeURIComponent(url.password),
+      PGDATABASE: decodeURIComponent(url.pathname.slice(1)),
+      PGSSLMODE: "disable",
+    },
+    timeout: 20_000,
+  });
+}
+
+describe.skipIf(!localPostgres || !roleUrls.every(Boolean))("Close Desk least privilege on disposable PostgreSQL", () => {
+  it("limits diagnostics to aggregate views and denies base-column statistics even when analyzed", async () => {
+    await withDatabase(async ({ admin, env }) => {
+      const [DATABASE_URL, DATABASE_MIGRATION_URL, DATABASE_DIAGNOSTICS_URL] = roleUrls.map(
+        (url) => useScratchDatabase(url!, env.DATABASE_URL!),
+      );
+      const roleEnv = { ...env, DATABASE_URL, DATABASE_MIGRATION_URL, DATABASE_DIAGNOSTICS_URL };
+      await applyAdminSql("db-bootstrap.sql", env.DATABASE_URL!);
+      const baseline = await readFile(migration);
+      await admin.query(baseline.toString("utf8"));
+      await admin.query(
+        "CREATE TABLE public.schema_migrations (name text PRIMARY KEY, checksum text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())",
+      );
+      await admin.query("INSERT INTO public.schema_migrations (name, checksum) VALUES ($1, $2)",
+        [filename, createHash("sha256").update(baseline).digest("hex")]);
+      await admin.query("INSERT INTO public.users (clerk_user_id, account_status) VALUES ('clerk_legacy_deleted', 'deleted')");
+      await applyAdminSql("db-adopt-phase1.sql", env.DATABASE_URL!);
+      await run("migrate", roleEnv);
+      await applyAdminSql("db-grants.sql", env.DATABASE_URL!);
+      expect((await admin.query("SELECT clerk_deleted_at IS NOT NULL AS tombstone FROM public.users WHERE clerk_user_id = 'clerk_legacy_deleted'")).rows)
+        .toEqual([{ tombstone: true }]);
+
+      const runtime = createPool(roleEnv);
+      const diagnostics = createPool(roleEnv, DATABASE_DIAGNOSTICS_URL);
+      try {
+        const { rows: [{ id }] } = await runtime.query(
+          "INSERT INTO public.users (clerk_user_id) VALUES ('clerk_test') RETURNING id",
+        );
+        await runtime.query("UPDATE public.users SET primary_email = 'account@example.invalid' WHERE id = $1", [id]);
+        await runtime.query("INSERT INTO public.user_preferences (user_id, company_name) VALUES ($1, 'Test Company')", [id]);
+        await runtime.query(`INSERT INTO public.subscriptions (user_id, billing_provider_customer_id, plan_identifier, subscription_status)
+          VALUES ($1, 'customer_test', 'professional', 'none')`, [id]);
+        expect((await runtime.query("SELECT * FROM public.subscriptions WHERE user_id = $1", [id])).rowCount).toBe(1);
+        await admin.query("ANALYZE public.users, public.user_preferences");
+        const statsSql = "SELECT tablename, attname FROM pg_catalog.pg_stats WHERE schemaname = 'public'";
+        expect((await admin.query(statsSql)).rows).toContainEqual({ tablename: "users", attname: "primary_email" });
+        expect((await diagnostics.query(statsSql)).rows).toEqual([]);
+        const { rows: [counts] } = await diagnostics.query("SELECT registered_accounts FROM account_summary");
+        expect(counts.registered_accounts).toBe("1");
+        for (const statement of [
+          "SELECT primary_email FROM public.users",
+          "SELECT company_name FROM public.user_preferences",
+          "SELECT checksum FROM public.schema_migrations",
+        ]) {
+          await expect(diagnostics.query(statement)).rejects.toHaveProperty("code", "42501");
+        }
+        await expect(runtime.query("DELETE FROM public.users WHERE id = $1", [id])).rejects.toHaveProperty("code", "42501");
+        await expect(runtime.query("SELECT checksum FROM public.schema_migrations")).rejects.toHaveProperty("code", "42501");
+        expect((await run("verify", { ...roleEnv, PGOPTIONS: "-c default_transaction_read_only=on" })).stdout)
+          .toContain("read-only verification");
+
+        // pg_stats can disclose a readable column even without schema USAGE.
+        await admin.query("GRANT SELECT (primary_email) ON public.users TO PUBLIC");
+        expect((await diagnostics.query(statsSql)).rows).toContainEqual({ tablename: "users", attname: "primary_email" });
+        await expect(run("verify", roleEnv)).rejects.toMatchObject({ code: 1, stderr: expect.stringContaining("Unexpected SELECT access") });
+        await applyAdminSql("db-grants.sql", env.DATABASE_URL!);
+        expect((await diagnostics.query(statsSql)).rows).toEqual([]);
+        expect((await run("verify", roleEnv)).stdout).toContain("diagnostics views OK");
+      } finally {
+        await Promise.all([runtime.end(), diagnostics.end()]);
+      }
+    });
+  }, 20_000);
 });
