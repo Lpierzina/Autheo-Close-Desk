@@ -31,6 +31,7 @@ async function unusedPort() {
 }
 
 async function start(t, cwd, port, { direct = false, explicitHost = false } = {}) {
+  const started = performance.now();
   const child = spawn(direct ? process.execPath : "npm", direct ? ["scripts/serve.mjs"] : ["start"], {
     cwd,
     env: { ...env, PORT: String(port), ...(explicitHost ? { HOST: "0.0.0.0" } : {}) },
@@ -49,7 +50,6 @@ async function start(t, cwd, port, { direct = false, explicitHost = false } = {}
     stream.setEncoding("utf8").on("data", (chunk) => { logs += chunk; });
   }
   const listening = `Autheo Close Desk: serving ${cwd}/out on 0.0.0.0:${port}\n`;
-  const started = performance.now();
   while (!logs.includes(listening)) {
     assert.ok(performance.now() - started < 10_000, `Startup timed out:\n${logs}`);
     if (exited) {
@@ -109,6 +109,10 @@ test("Node 22 production deployment contract in a minimal runtime directory", { 
         assert.equal(head.response.headers.get("content-type"), get.response.headers.get("content-type"));
         assert.equal(head.response.headers.get("cache-control"), "no-store");
       }
+      const { response: redirect } = await request(t, port, "/reconcile");
+      assert.equal(redirect.status, 308);
+      assert.equal(redirect.headers.get("location"), "/reconcile/");
+      assert.equal((await request(t, port, "/api/ready/")).response.status, 404);
       const { body } = await request(t, port, "/api/config");
       assert.deepEqual(JSON.parse(body), {
         professionalEnabled: false, billingEnabled: false, clerkPublishableKey: null, clerkFrontendOrigin: null,
@@ -131,6 +135,6 @@ test("Node 22 production deployment contract in a minimal runtime directory", { 
     ]);
     assert.deepEqual([code, signal], [0, null]);
     await assert.rejects(() => fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(1000) }),
-      { cause: { code: "ECONNREFUSED" } });
+      (error) => error.cause?.code === "ECONNREFUSED");
   });
 });
