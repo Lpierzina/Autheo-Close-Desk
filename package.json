@@ -21,6 +21,7 @@
     "db:check": "node --env-file-if-exists=.env scripts/db.mjs check",
     "db:migrate": "node --env-file-if-exists=.env scripts/db.mjs migrate",
     "db:status": "node --env-file-if-exists=.env scripts/db.mjs status",
+    "db:verify": "node --env-file-if-exists=.env scripts/db.mjs verify",
     "test:api": "node --test tests/server/*.test.mjs",
     "test:deployment": "node --test tests/deployment/*.test.mjs"
   },

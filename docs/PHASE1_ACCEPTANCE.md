@@ -4,12 +4,12 @@
 
 Use Node 22. Start with `npm ci`; review `npm audit` and scan the branch for secrets. Run `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:api`, `npm run build`, and `npm run test:e2e`. `npm run check` runs the main checks. The browser suite tests the production static export with the account service disabled by default.
 
-The Phase 1 local run passed 131 unit/session tests (including disposable PostgreSQL migrations), six API tests against PostgreSQL, 43 production-build browser tests, and the 20,000-row scale test. The paid browser flow substitutes the Clerk SDK and account responses in Playwright and exercises real workspace, report, IndexedDB and backup code. It inspects outbound request URLs, headers and bodies and stored binary data for synthetic deal markers. Provider-hosted flows and the DevHub runtime still require staging verification. A build with synthetic server credential canaries contained none of the canaries in `out/`.
+The original Phase 1 local run passed 131 unit/session tests (including disposable PostgreSQL migrations), six API tests against PostgreSQL, 43 production-build browser tests, and the 20,000-row scale test. These are historical results, not acceptance for the account database update. The paid browser flow substitutes the Clerk SDK and account responses in Playwright and exercises real workspace, report, IndexedDB and backup code. It inspects outbound request URLs, headers and bodies and stored binary data for synthetic deal markers. Provider-hosted flows and the DevHub runtime still require staging verification. A build with synthetic server credential canaries contained none of the canaries in `out/`.
 
 Use only a disposable local PostgreSQL 13+ cluster for integration tests:
 
 1. Point `PHASE1_TEST_DATABASE_URL` at a loopback control database whose role can create test databases and run `npm test -- tests/unit/database.test.ts`.
-2. Create a separate empty API test database. Set `DATABASE_URL` to it and for local non-TLS only use `DATABASE_SSL_MODE=disable`. Run `npm run db:check`, `npm run db:status`, `npm run db:migrate` twice, then `npm run db:status`.
+2. Create a separate empty API test database and follow [database setup](DATABASE_SETUP.md) for role bootstrap and grants. Use `DATABASE_URL` for `db:check` and the distinct `DATABASE_MIGRATION_URL` for `db:status` and `db:migrate`. For loopback non-TLS only, use `DATABASE_SSL_MODE=disable`. Run `npm run db:migrate` twice and confirm status.
 3. Set `API_TEST_DATABASE_URL` to that migrated test database and run `npm run test:api`. These tests use locally generated signing material and mocked Stripe API reads; they do not process money.
 
 | Area | Expected result |
@@ -29,3 +29,5 @@ Use only a disposable local PostgreSQL 13+ cluster for integration tests:
 - Confirm what happens when each SaaS dependency or provider is unavailable, including ingress behavior and keeping an accessible Free path.
 
 No evidence of a live DevHub deployment, live Clerk acceptance, live Stripe payment, or independent audit is implied by these instructions.
+
+For the account database update, also complete [Phase 1 database acceptance](PHASE1_DATABASE_ACCEPTANCE.md) and the [Shadw deployment runbook](SHADW_DEPLOYMENT.md).

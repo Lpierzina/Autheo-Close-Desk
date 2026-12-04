@@ -28,8 +28,10 @@ export function Pricing() {
     <section id="privacy" aria-labelledby="privacy-heading" className="border-y border-line bg-surface">
       <div className="mx-auto max-w-[1200px] px-4 py-9 sm:px-6">
         <h2 id="privacy-heading" className="text-xl font-semibold text-heading">Privacy and security</h2>
-        <p className="mt-3 max-w-3xl text-sm leading-relaxed text-ink-2">Your financial records are processed in your browser. Autheo manages your account and subscription separately from your private deal records.</p>
+        <p className="mt-3 max-w-3xl text-sm leading-relaxed text-ink-2">Your financial records are processed in your browser. Close Desk does not send your deal files, investor records, or reconciliation results to a server. You can use the Free workspace without an account.</p>
         <p className="mt-2 max-w-3xl text-sm leading-relaxed text-ink-2">Free deals stay in the open tab. Professional saves are encrypted on this device and don’t sync when you sign in elsewhere. Keep a portable encrypted backup and remember its passphrase; Autheo cannot recover it for you.</p>
+        <p className="mt-2 max-w-3xl text-sm leading-relaxed text-ink-2">If you create an account, Clerk handles sign-in and identity, and Stripe handles payments. Close Desk stores account information, subscription status, and preferences you save—including any optional business profile details—separately from private deal records.</p>
+        <p className="mt-2 max-w-3xl text-sm leading-relaxed text-ink-2">Registering an account or indicating interest in tokenization does not subscribe you to marketing emails. Account deletion clears the Close Desk profile and preferences, while retaining a minimal identity record to prevent deleted accounts from being restored by old events. It does not erase encrypted deals or backups you hold on your devices.</p>
       </div>
     </section>
   </>;

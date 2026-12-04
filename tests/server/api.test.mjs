@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { createServer } from "node:http";
 import { once } from "node:events";
-import { createServer as createTcpServer } from "node:net";
+import { createConnection, createServer as createTcpServer } from "node:net";
 import test from "node:test";
 import Stripe from "stripe";
 import { createApi } from "../../server/api.mjs";
@@ -46,8 +46,8 @@ function token(claims = {}, key = privateKey) {
   return `${message}.${sign("sha256", Buffer.from(message), key).toString("base64url")}`;
 }
 
-async function serve(t, settings) {
-  const api = createApi({ env: settings });
+async function serve(t, settings, fetchIdentity) {
+  const api = createApi({ env: settings, fetchIdentity });
   const server = createServer(api.handle).listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(async () => {
@@ -70,7 +70,11 @@ function stripeRequest(event, changes = {}) {
 }
 
 function clerkDeletion(clerkId, eventId, secret = env.CLERK_WEBHOOK_SIGNING_SECRET) {
-  const body = JSON.stringify({ type: "user.deleted", data: { id: clerkId, deleted: true } });
+  return clerkEvent("user.deleted", { id: clerkId, deleted: true }, eventId, secret);
+}
+
+function clerkEvent(type, data, eventId, secret = env.CLERK_WEBHOOK_SIGNING_SECRET) {
+  const body = JSON.stringify({ type, data });
   const timestamp = Math.floor(Date.now() / 1000);
   const signature = createHmac("sha256", Buffer.from(secret.slice(6), "base64"))
     .update(`${eventId}.${timestamp}.${body}`).digest("base64");
@@ -81,6 +85,26 @@ function clerkDeletion(clerkId, eventId, secret = env.CLERK_WEBHOOK_SIGNING_SECR
       "svix-signature": `v1,${signature}`,
     },
     body,
+  };
+}
+
+function identity(id, overrides = {}) {
+  return {
+    id, first_name: "Synthetic", last_name: "Customer", created_at: 1700000000000,
+    updated_at: 1700000000001, last_sign_in_at: 1700000000001, primary_email_address_id: "idn_primary",
+    email_addresses: [
+      { id: "idn_secondary", email_address: "secondary@example.test", verification: { status: "verified" } },
+      { id: "idn_primary", email_address: "primary@example.test", verification: { status: "verified" } },
+    ], ...overrides,
+  };
+}
+
+function clerkBackend(profiles = new Map()) {
+  return async (url, options) => {
+    assert.equal(new URL(url).origin, "https://api.clerk.com");
+    assert.equal(options.headers.Authorization, `Bearer ${env.CLERK_SECRET_KEY}`);
+    const id = url.split("/").at(-1);
+    return Response.json(profiles.has(id) ? profiles.get(id) : identity(id));
   };
 }
 
@@ -205,8 +229,10 @@ test("applies only the configured Stripe price and expires access at its period 
 test("migrated PostgreSQL serializes Stripe reconciliation and preserves Clerk tombstones", {
   skip: !process.env.API_TEST_DATABASE_URL,
 }, async (t) => {
-  const request = await serve(t, env);
+  const request = await serve(t, env, clerkBackend());
   const pool = createPool(dbEnv);
+  const cleanupPool = process.env.API_TEST_ADMIN_DATABASE_URL
+    ? createPool({ ...dbEnv, DATABASE_URL: process.env.API_TEST_ADMIN_DATABASE_URL }) : pool;
   const tag = randomBytes(10).toString("hex");
   const clerkId = `user_${tag}`;
   const deletedBeforeSignupId = `user_early${tag}`;
@@ -219,10 +245,11 @@ test("migrated PostgreSQL serializes Stripe reconciliation and preserves Clerk t
   });
   t.after(async () => {
     for (const table of ["entitlements", "subscriptions", "user_preferences", "audit_events"]) {
-      await pool.query(`DELETE FROM public.${table} WHERE user_id IN (SELECT id FROM public.users WHERE clerk_user_id = ANY($1))`, [testIds]);
+      await cleanupPool.query(`DELETE FROM public.${table} WHERE user_id IN (SELECT id FROM public.users WHERE clerk_user_id = ANY($1))`, [testIds]);
     }
-    await pool.query("DELETE FROM public.users WHERE clerk_user_id = ANY($1)", [testIds]);
-    await pool.query("DELETE FROM public.webhook_events WHERE external_event_id LIKE $1", [`%${tag}`]);
+    await cleanupPool.query("DELETE FROM public.users WHERE clerk_user_id = ANY($1)", [testIds]);
+    await cleanupPool.query("DELETE FROM public.webhook_events WHERE external_event_id LIKE $1", [`%${tag}`]);
+    if (cleanupPool !== pool) await cleanupPool.end();
     await pool.end();
   });
 
@@ -237,7 +264,7 @@ test("migrated PostgreSQL serializes Stripe reconciliation and preserves Clerk t
   const other = { headers: { authorization: `Bearer ${token({ sub: otherClerkId })}` } };
   assert.deepEqual(await (await request(`/api/preferences?account=${account.id}`, other)).json(), { theme: "system" });
   assert.notEqual((await (await request(`/api/me?account=${account.id}`, other)).json()).id, account.id);
-  const audit = await pool.query("SELECT event_type, metadata FROM public.audit_events WHERE user_id = $1 ORDER BY created_at", [account.id]);
+  const audit = await cleanupPool.query("SELECT event_type, metadata FROM public.audit_events WHERE user_id = $1 ORDER BY created_at", [account.id]);
   assert.deepEqual(audit.rows, [{ event_type: "account_created", metadata: {} }, { event_type: "settings_changed", metadata: {} }]);
   assert.deepEqual(await (await request("/api/entitlements", auth)).json(), {
     professional: false, dealLimit: 1, validUntil: null,
@@ -331,4 +358,140 @@ test("migrated PostgreSQL serializes Stripe reconciliation and preserves Clerk t
   const first = await request("/api/webhooks/clerk", clerkDeletion(deletedBeforeSignupId, `msg_early${tag}`));
   assert.equal(first.status, 200);
   assert.equal((await request("/api/me", { headers: { authorization: `Bearer ${token({ sub: deletedBeforeSignupId })}` } })).status, 403);
+});
+
+test("real PostgreSQL records trusted profiles, rejects stale identity and survives a database interruption", {
+  skip: !process.env.API_TEST_DATABASE_URL,
+}, async (t) => {
+  const upstream = new URL(dbEnv.DATABASE_URL);
+  const destination = { host: upstream.hostname, port: Number(upstream.port || 5432) };
+  const sockets = new Set();
+  let peakConnections = 0;
+  let available = true;
+  const proxy = createTcpServer((socket) => {
+    if (!available) return socket.destroy();
+    const database = createConnection(destination);
+    sockets.add(socket);
+    peakConnections = Math.max(peakConnections, sockets.size);
+    socket.on("close", () => { sockets.delete(socket); database.destroy(); });
+    database.on("close", () => socket.destroy());
+    socket.on("error", () => database.destroy());
+    database.on("error", () => socket.destroy());
+    socket.pipe(database).pipe(socket);
+  }).listen(0, "127.0.0.1");
+  await once(proxy, "listening");
+  t.after(() => {
+    for (const socket of sockets) socket.destroy();
+    return new Promise((resolve) => proxy.close(resolve));
+  });
+  upstream.host = `127.0.0.1:${proxy.address().port}`;
+  const profiles = new Map();
+  const request = await serve(t, { ...env, DATABASE_URL: upstream.href, DATABASE_POOL_MAX: "2" }, clerkBackend(profiles));
+  const pool = createPool({
+    ...dbEnv, DATABASE_URL: process.env.API_TEST_ADMIN_DATABASE_URL ?? dbEnv.DATABASE_URL,
+  });
+  const suffix = randomBytes(8).toString("hex");
+  const id = `user_postgresqa${suffix}`;
+  const otherId = `user_otherqa${suffix}`;
+  const auth = { headers: { authorization: `Bearer ${token({ sub: id })}` } };
+  const authOther = { headers: { authorization: `Bearer ${token({ sub: otherId })}` } };
+  t.after(async () => {
+    for (const table of ["entitlements", "subscriptions", "user_preferences", "audit_events"]) {
+      await pool.query(`DELETE FROM public.${table} WHERE user_id IN (SELECT id FROM public.users WHERE clerk_user_id = ANY($1))`, [[id, otherId]]);
+    }
+    await pool.query("DELETE FROM public.users WHERE clerk_user_id = ANY($1)", [[id, otherId]]);
+    await pool.query("DELETE FROM public.webhook_events WHERE external_event_id LIKE $1", [`%${suffix}`]);
+    await pool.end();
+  });
+
+  const signup = clerkEvent("user.created", { id, email: "not-an-authoritative-field@example.test" }, `msg_signup${suffix}`);
+  assert.equal((await request("/api/webhooks/clerk", signup)).status, 200);
+  assert.equal((await pool.query("SELECT first_app_auth_at FROM public.users WHERE clerk_user_id = $1", [id])).rows[0].first_app_auth_at, null);
+  // The other user has no prior webhook; these requests race its first INSERT.
+  const results = await Promise.all(Array.from({ length: 10 }, async () => {
+    const response = await request("/api/me", authOther);
+    assert.equal(response.status, 200);
+    return response.json();
+  }));
+  assert.equal(new Set(results.map((result) => result.id)).size, 1);
+  assert.ok(peakConnections >= 1 && peakConnections <= 2);
+  const account = await (await request("/api/me", auth)).json();
+  assert.notEqual(account.id, results[0].id); // Same email, separate Clerk IDs.
+  assert.equal(account.primaryEmail, "primary@example.test");
+  assert.equal(account.emailVerified, true);
+  assert.equal(account.createdAt, new Date(1700000000000).toISOString());
+  assert.ok(account.firstApplicationAuthAt);
+  const returning = await (await request("/api/me", { headers: {
+    authorization: `Bearer ${token({ sub: id, sid: "sess_return" })}`,
+  } })).json();
+  assert.equal(account.id, returning.id);
+  assert.equal(account.firstApplicationAuthAt, returning.firstApplicationAuthAt);
+  assert.ok(returning.lastApplicationAuthAt >= account.lastApplicationAuthAt);
+  const recorded = (await pool.query(
+    `SELECT id, primary_email, email_verified, clerk_created_at, profile_synced_at,
+            last_app_auth_at > first_app_auth_at AS auth_advanced
+     FROM public.users WHERE clerk_user_id = $1`, [id],
+  )).rows;
+  assert.equal(recorded.length, 1);
+  assert.equal(recorded[0].id, account.id);
+  assert.equal(recorded[0].primary_email, "primary@example.test");
+  assert.equal(recorded[0].email_verified, true);
+  assert.equal(recorded[0].clerk_created_at.toISOString(), account.createdAt);
+  assert.ok(recorded[0].profile_synced_at);
+  assert.equal(recorded[0].auth_advanced, true);
+  t.diagnostic("Disposable PostgreSQL: synthetic customer row_count=1; UUID reused; primary email matched; verified=true; creation/sync timestamps present; app-auth timestamp advanced. No customer identifiers printed.");
+
+  const patch = (body) => ({
+    method: "PATCH", headers: { ...auth.headers, origin: app, "content-type": "application/json" }, body: JSON.stringify(body),
+  });
+  const preferences = { companyName: "Example Operations", jobTitle: "Fund ops", accountType: "fund_administrator", tokenizationInquiry: true };
+  assert.deepEqual(await (await request("/api/me/preferences", patch(preferences))).json(), { theme: "system", ...preferences });
+  assert.equal((await request("/api/me/preferences", patch({ emailVerified: true, professional: true }))).status, 400);
+  assert.equal((await request("/api/me/preferences", patch({ accountType: "admin" }))).status, 400);
+  assert.equal((await request("/api/me/preferences", { ...patch({ theme: "light" }), headers: { ...patch({}).headers, origin: "https://evil.example.test" } })).status, 403);
+  assert.equal((await (await request("/api/me", authOther)).json()).preferences.companyName, null);
+  assert.equal((await request("/api/admin/accounts", auth)).status, 404);
+  assert.equal((await request("/api/billing/checkout", { method: "POST", headers: { ...auth.headers, origin: app } })).status, 404);
+
+  profiles.set(id, identity(id, { first_name: "Updated", updated_at: 1700000000002, email_addresses: [
+    { id: "idn_primary", email_address: "changed@example.test", verification: { status: "unverified" } },
+  ] }));
+  const change = clerkEvent("user.updated", { id }, `msg_change${suffix}`);
+  assert.deepEqual(await Promise.all([request("/api/webhooks/clerk", change), request("/api/webhooks/clerk", change)]).then(
+    (responses) => responses.map(({ status }) => status),
+  ), [200, 200]);
+  // Simulate an older provider snapshot on another instance.
+  profiles.delete(id);
+  const changed = await (await request("/api/me", auth)).json();
+  assert.equal(changed.primaryEmail, "changed@example.test");
+  assert.equal(changed.emailVerified, false);
+  assert.equal(changed.firstName, "Updated");
+  await pool.query(`INSERT INTO public.entitlements
+    (user_id, plan_identifier, feature_identifier, feature_limit, entitlement_status, valid_until)
+    VALUES ($1,'professional','deal_limit',10,'active',now()+interval '1 hour')`, [account.id]);
+  assert.equal((await (await request("/api/entitlements", auth)).json()).professional, false);
+
+  available = false;
+  for (const socket of sockets) socket.destroy();
+  assert.equal((await request("/api/health")).status, 200);
+  assert.equal((await request("/api/ready")).status, 503);
+  assert.deepEqual(await (await request("/api/me", auth)).json(), { error: "service_unavailable" });
+  available = true;
+  assert.equal((await request("/api/ready")).status, 200);
+  assert.equal((await (await request("/api/me", auth)).json()).id, account.id);
+
+  profiles.set(id, identity(id, { banned: true, updated_at: 1700000000003 }));
+  assert.equal((await request("/api/me", auth)).status, 403);
+  profiles.set(id, identity(id, { updated_at: 1700000000003 }));
+  assert.equal((await request("/api/me", auth)).status, 403);
+  profiles.delete(id);
+  assert.equal((await request("/api/me", auth)).status, 403);
+  assert.equal((await request("/api/webhooks/clerk", clerkDeletion(id, `msg_delete${suffix}`))).status, 200);
+  assert.equal((await request("/api/webhooks/clerk", clerkEvent("user.updated", { id }, `msg_after${suffix}`))).status, 200);
+  const { rows } = await pool.query(`SELECT account_status, primary_email, first_name,
+    first_app_auth_at, clerk_deleted_at IS NOT NULL AS tombstone FROM public.users WHERE clerk_user_id = $1`, [id]);
+  assert.deepEqual(rows, [{
+    account_status: "deleted", primary_email: null, first_name: null, first_app_auth_at: null, tombstone: true,
+  }]);
+  assert.equal((await request("/api/me", auth)).status, 403);
 });

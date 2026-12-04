@@ -3,7 +3,7 @@ import { FILE_KIND_LABEL, FILE_KINDS, idKey } from "@/domain/types";
 import type { SessionView } from "@/session/engine";
 
 export const READINESS_CTA = "Interested in tokenizing this asset?";
-export const READINESS_CONTACT_NOTE = "Custom Autheo tokenization services are coming soon. This does not send any deal information to Autheo.";
+export const READINESS_CONTACT_NOTE = "Custom Autheo tokenization services are coming soon. This link opens an information page and does not send deal information to Autheo.";
 export const EVIDENCE_DISCLAIMER =
   "For reconciliation and review evidence only. Uploaded records are not independently verified. Not the official legal register, legal or regulatory advice, or authorization to issue or transfer tokens or units.";
 

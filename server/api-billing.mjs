@@ -27,22 +27,29 @@ export async function readEntitlements(db, accountId) {
   const { rows } = await db.query(
     `SELECT e.feature_limit, e.valid_until
      FROM public.entitlements e JOIN public.users u ON e.user_id = u.id
-     WHERE e.user_id = $1 AND u.account_status = 'active' AND e.feature_identifier = $2
+     WHERE e.user_id = $1 AND u.account_status = 'active' AND u.email_verified AND e.feature_identifier = $2
        AND e.plan_identifier = $3 AND e.entitlement_status = 'active'
        AND e.valid_from <= now() AND e.valid_until > now()`,
     [accountId, FEATURE, PLAN],
   );
   const entitlement = rows[0];
   if (!entitlement || !Number.isSafeInteger(entitlement.feature_limit) || entitlement.feature_limit <= 0) {
-    return { professional: false, dealLimit: FREE_DEAL_LIMIT, validUntil: null };
+    return freeEntitlements();
   }
   return { professional: true, dealLimit: entitlement.feature_limit, validUntil: iso(entitlement.valid_until) };
+}
+
+export function freeEntitlements() {
+  return { professional: false, dealLimit: FREE_DEAL_LIMIT, validUntil: null };
 }
 
 export async function readSubscription(pool, accountId) {
   const row = await getSubscription(pool, accountId);
   return {
     status: row?.billing_provider_subscription_id ? row.subscription_status : null,
+    plan: row?.billing_provider_subscription_id ? row.plan_identifier : null,
+    activatedAt: iso(row?.activated_at),
+    currentPeriodStart: iso(row?.current_billing_period_start),
     currentPeriodEnd: iso(row?.current_billing_period_end),
     cancelAtPeriodEnd: row?.cancel_at_period_end ?? false,
   };
@@ -63,7 +70,7 @@ function stripeUrl(value, hostname) {
 
 async function provisionCustomer(pool, stripe, accountId) {
   return transaction(pool, async (db) => {
-    await lockAccount(db, accountId);
+    await lockAccount(db, accountId, true);
     if (await getSubscription(db, accountId)) return;
     const customer = await stripe.customers.create({
       metadata: { close_desk_account: accountId },
@@ -85,7 +92,7 @@ async function currentSubscriptions(stripe, customer) {
 export async function startCheckout(pool, stripe, config, accountId) {
   await provisionCustomer(pool, stripe, accountId);
   return transaction(pool, async (db) => {
-    await lockAccount(db, accountId);
+    await lockAccount(db, accountId, true);
     const { billing_provider_customer_id: customer } = await getSubscription(db, accountId);
     // Read open sessions first: if one completes between these reads, the
     // subscription check still sees the resulting subscription.
@@ -133,7 +140,7 @@ export async function startCheckout(pool, stripe, config, accountId) {
 
 export async function startPortal(pool, stripe, config, accountId) {
   return transaction(pool, async (db) => {
-    await lockAccount(db, accountId);
+    await lockAccount(db, accountId, true);
     const row = await getSubscription(db, accountId);
     if (!row) throw new ApiError(409, "billing_customer_unavailable");
     const session = await stripe.billingPortal.sessions.create({
@@ -147,7 +154,10 @@ export async function startPortal(pool, stripe, config, accountId) {
 function relevantPeriod(subscription, priceId) {
   const item = subscription.items?.data?.find((value) => value.price?.id === priceId);
   if (!item) return null;
-  return { end: fromUnix(item.current_period_end ?? subscription.current_period_end) };
+  return {
+    start: fromUnix(item.current_period_start ?? subscription.current_period_start),
+    end: fromUnix(item.current_period_end ?? subscription.current_period_end),
+  };
 }
 
 export function projectSubscriptions(subscriptions, priceId, now = Date.now()) {
@@ -161,13 +171,14 @@ export function projectSubscriptions(subscriptions, priceId, now = Date.now()) {
       b.subscription.id.localeCompare(a.subscription.id);
   });
   const selected = matches[0];
-  if (!selected) return { id: null, status: "none", periodEnd: null, cancelAtPeriodEnd: false, validUntil: null };
+  if (!selected) return { id: null, status: "none", periodStart: null, periodEnd: null, cancelAtPeriodEnd: false, validUntil: null };
   const { subscription, period } = selected;
   const cancelAt = fromUnix(subscription.cancel_at);
   const deadline = period.end && cancelAt && cancelAt < period.end ? cancelAt : period.end;
   return {
     id: subscription.id,
     status: subscription.status,
+    periodStart: period.start,
     periodEnd: period.end,
     cancelAtPeriodEnd: subscription.cancel_at_period_end === true || cancelAt !== null,
     validUntil: subscription.status === "active" && deadline?.getTime() > now ? deadline : null,
@@ -198,9 +209,13 @@ export async function reconcileStripeEvent(pool, stripe, config, event) {
       const previousAccess = await readEntitlements(db, binding.id);
       await db.query(
         `UPDATE public.subscriptions SET billing_provider_subscription_id = $2, subscription_status = $3,
-           current_billing_period_end = $4, cancel_at_period_end = $5, updated_at = now()
+           current_billing_period_end = $4, cancel_at_period_end = $5, current_billing_period_start = $6,
+           activated_at = CASE
+             WHEN billing_provider_subscription_id IS NOT DISTINCT FROM $2 AND activated_at IS NOT NULL THEN activated_at
+             WHEN $3 = 'active' THEN now() END,
+           updated_at = now()
          WHERE user_id = $1`,
-        [binding.id, plan.id, plan.status, plan.periodEnd, plan.cancelAtPeriodEnd],
+        [binding.id, plan.id, plan.status, plan.periodEnd, plan.cancelAtPeriodEnd, plan.periodStart],
       );
       if (plan.validUntil) {
         await db.query(

@@ -2,19 +2,20 @@
 
 Phase 1 uses PostgreSQL 13+ for professional accounts, billing, entitlements, preferences, webhook deduplication, and audit records. Reconciliation files, rows, and workspaces stay in the browser and do not belong in this database.
 
-## Connect to a DevHub PostgreSQL instance
+## Connect to the existing Shadw PostgreSQL instance
 
-1. Open [Autheo DevHub](https://dev.autheo.com/), select the app’s project/environment, and create a **PostgreSQL** database service there. Use a dedicated database per environment. Wait for DevHub’s service view to show it is running.
-2. Open the database service’s connection information. Use the private/network connection string when the Node application and database run in distinct networked containers. Use a node-local connection only if DevHub confirms it is reachable from the application runtime. Never infer that `localhost` points at a different container. No public PostgreSQL listener is required.
-3. Store the reachable `DATABASE_URL` in the application’s server-side environment. No `PRISMA_DATABASE_URL` is needed. Use a DNS name on the server certificate. If the private endpoint uses an internal CA, obtain the CA chain from DevHub and set `DATABASE_SSL_CA` without relaxing certificate verification.
-4. From a DevHub job or shell on the same effective private network, run `npm run db:check` with the app role. If private DNS/routing or TLS fails, confirm endpoint, colocated networking, and CA with DevHub engineering before enabling Professional. Do not copy secrets into screenshots, support tickets, or automated logs.
+1. Select the existing **close desk test** resource in San Jose. Do not allocate a replacement. Confirm the actual PostgreSQL database name, not just the resource label. Inspect the provider's host, port, route and CA details without copying URLs into any shared output.
+2. Compare Shadw’s `INTERNAL_DATABASE_URL` and its private host/port with the published `DATABASE_URL`. Prefer the native PostgreSQL private network endpoint that resolves and accepts TCP from the actual app container. Node-local addresses are not routable between separate containers unless the platform explicitly provides that mapping. A public gateway is suitable only if it speaks native PostgreSQL, has a verified TLS endpoint and its network access is authorized and restricted. `PRISMA_DATABASE_URL` is not needed; do not assume a Prisma proxy uses the native protocol. `SQL_HTTP_URL` is a different protocol and cannot be passed to `pg`.
+3. Assign the selected native URL with the runtime login to the app’s server-only `DATABASE_URL`. Configure a separate direct native connection for the migrator. Use a DNS name on the server certificate. If the private endpoint uses an internal CA, obtain the CA chain from Shadw and set `DATABASE_SSL_CA` without relaxing certificate verification.
+4. From the actual Shadw runtime, run `npm run db:check` with the app role to exercise DNS, TCP, TLS and authentication together. If it fails, check resolution and TCP from the same private network without extracting credentials to command arguments, then ask the operator to confirm the CA, endpoint and routing. Repeat from the authorized migration job with `npm run db:status`, then validate role separation and readiness. Neither route was tested from Shadw in this implementation.
 
 Provide settings through your terminal environment for the CLI and through server-side secrets for the application. Do not commit credentials or expose them through `NEXT_PUBLIC_*` variables. If constructing a URL, percent-encode special characters in the username, password, and database name.
 
 | Variable | Purpose |
 |---|---|
-| `DATABASE_URL` | Application role connection URL, e.g. `postgresql://close_desk_app:PASSWORD@db.example.org:5432/close_desk?sslmode=verify-full`. Used by `db:check`. |
-| `DATABASE_MIGRATION_URL` | Migration role connection URL for `db:migrate` and `db:status`. Use DevHub’s direct connection endpoint for DDL. If unset, these commands use `DATABASE_URL`; keep the migration credential out of the web runtime. |
+| `DATABASE_URL` | Runtime role connection URL, e.g. `postgresql://close_desk_runtime:PASSWORD@db.example.org:5432/close_desk?sslmode=verify-full`. Used by the app and `db:check`. |
+| `DATABASE_MIGRATION_URL` | Required for `db:migrate`, `db:status`, and the ledger portion of `db:verify`; none falls back to `DATABASE_URL`. Use the direct private endpoint for DDL. Keep this credential in the migration job only. |
+| `DATABASE_DIAGNOSTICS_URL` | Operator-only diagnostic login for `db:verify`. Do not inject into the app. |
 | `DATABASE_SSL_MODE` | Optional override for the URL’s `sslmode`. Default `verify-full`. The `require` spelling also validates the chain and hostname. Use `disable` only for isolated local development that has no TLS. |
 | `DATABASE_SSL_CA` | Optional private CA certificate chain in PEM format, either multiline or with literal `\n` line breaks. It replaces the default trust roots for these pools only. Use the CA supplied by the administrator, not an unverified certificate from the endpoint. |
 | `DATABASE_POOL_MAX` | Maximum connections per app process (default `5`). Account for all replicas and worker processes when sizing DevHub’s connection limit. |
@@ -22,20 +23,19 @@ Provide settings through your terminal environment for the CLI and through serve
 
 The client uses TLS 1.2 or newer and does not support skipping certificate verification while using TLS. Supported URL options are `sslmode`, `application_name`, and `channel_binding=prefer|disable`. If a provider URL contains `channel_binding=require`, check the provider’s requirements before changing it: this client can use channel binding when offered but cannot require it. Do not set `NODE_TLS_REJECT_UNAUTHORIZED=0`.
 
-## Roles and first migration
+## Roles, bootstrap, and migration
 
-Have the database administrator provision non-superuser migration and application login roles using DevHub’s credential mechanism. The migration role needs `CONNECT`, `USAGE` and `CREATE` on schema `public`, and must own the objects it migrates. The application role needs `CONNECT`, `USAGE` on `public`, and only the table privileges the API uses. Do not make the application role a member of the migration role or a database/schema owner.
+Use a dedicated database so the bootstrap’s `PUBLIC` revocations do not affect unrelated apps. Do not reuse the DevHub database owner credential in Node or Cursor.
 
-Example grants for a dedicated `close_desk` database (replace names as appropriate). Run these as the database/schema owner:
+| Login | Scope |
+|---|---|
+| `close_desk_migrator` | Owns migration objects and ledger; can create objects in `public` and create the diagnostic schema. |
+| `close_desk_runtime` | Least-privilege app DML, no object ownership or migration ledger access. |
+| `close_desk_diagnostics` | Optional operator/MCP login; only the named aggregate views in `close_desk_diagnostics`. No raw tables, DDL, or writes. |
 
-```sql
-GRANT CONNECT ON DATABASE close_desk TO close_desk_migrator, close_desk_app;
-REVOKE CREATE ON SCHEMA public FROM PUBLIC;
-GRANT USAGE, CREATE ON SCHEMA public TO close_desk_migrator;
-GRANT USAGE ON SCHEMA public TO close_desk_app;
-```
-
-With the connection settings in the environment:
+1. As the database administrator, run `psql -X -f scripts/db-bootstrap.sql` against the dedicated database. Provision separate login credentials using the provider’s credential mechanism; keep them out of command arguments and history by using the operator’s secure connection/service settings. If roles already exist, verify their attributes and memberships: neither runtime nor diagnostics can inherit, assume, or own anything that bypasses these restrictions.
+2. Before upgrading a database created under Phase 1, check ownership of the existing objects and migration ledger. If migration previously ran as the app or admin login, run `psql -X -f scripts/db-adopt-phase1.sql` as the administrator and remove lingering grants from the old runtime role. Do not edit `0001` or the ledger to adapt it. The role bootstrap restricts these roles inside this database; for a shared PostgreSQL instance, the operator must also deny access to unrelated databases via Shadw’s role/network controls. PostgreSQL privileges granted to `PUBLIC` in other databases are not overridden by a per-role `REVOKE`.
+3. From the private job network, use the commands below. Inject the runtime connection for `db:check` and the migrator connection for `db:status` and `db:migrate`. Verify the selected database and pending versions before applying changes.
 
 ```sh
 npm run db:check
@@ -46,17 +46,9 @@ npm run db:status
 
 `db:check` checks the application connection in a read-only transaction; it does not assert that the schema or the app grants are ready. `db:status` reports applied/pending files and validates their checksums in a read-only snapshot. Neither creates the migration ledger. `db:migrate` creates it when needed, obtains a transaction-scoped PostgreSQL advisory lock, validates the applied history, and commits all pending SQL and its SHA-256 records together. Concurrent invocations against the same database serialize.
 
-After the first migration, grant runtime access as the table owner:
+4. As the administrator/object owner, run `psql -X -f scripts/db-grants.sql` against the same database after migration and before serving the new application. This is the runtime and diagnostic allowlist; review and reapply it when migrations change permissions. From the operator job, run `npm run db:verify` with all three role URLs pointed at the same database. It checks applied migration checksums, required columns, constraints and indexes, the application table allowlist, and effective runtime and diagnostics grants, all read-only. Validate the positive and negative probes in the [database acceptance checklist](PHASE1_DATABASE_ACCEPTANCE.md). Keep the diagnostic login within the operator job unless optional MCP is enabled. The application keeps account deletion tombstones in `public.users` so an old Clerk identifier cannot silently recreate a deleted account.
 
-```sql
-GRANT SELECT, INSERT, UPDATE ON public.users, public.webhook_events TO close_desk_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.subscriptions, public.entitlements TO close_desk_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON public.user_preferences TO close_desk_app;
-GRANT SELECT (user_id), UPDATE (user_id) ON public.audit_events TO close_desk_app;
-GRANT INSERT (user_id, event_category, event_type) ON public.audit_events TO close_desk_app;
-```
-
-These are the initial API grants; add specific privileges in later migrations when new operations need them. Do not grant the runtime role access to `public.schema_migrations` or blanket grants on all future tables. Verify that inherited grants or grants to `PUBLIC` do not give it DDL privileges. The application keeps account deletion tombstones in `public.users` so an old Clerk identifier cannot silently recreate a deleted account.
+For optional operator diagnostics, follow the [Cursor PostgreSQL MCP setup](POSTGRES_MCP_SETUP.md). PostgreSQL privileges enforce its data boundary; the role is not a substitute for the runtime login.
 
 ## Updating and rolling back
 

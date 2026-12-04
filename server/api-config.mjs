@@ -74,12 +74,14 @@ export function readApiConfig(env) {
     }
     config.publicConfig.clerkPublishableKey = publishableKey;
     config.publicConfig.clerkFrontendOrigin = frontend;
+    if (!env.CLERK_WEBHOOK_SIGNING_SECRET && (env.NODE_ENV === "production" || billingEnabled)) {
+      throw new Error("CLERK_WEBHOOK_SIGNING_SECRET is required for account deletion");
+    }
     if (env.CLERK_WEBHOOK_SIGNING_SECRET) {
       config.clerkWebhookSecret = required(env, "CLERK_WEBHOOK_SIGNING_SECRET", /^whsec_[A-Za-z0-9+/_=-]+$/);
     }
   }
   if (billingEnabled) {
-    if (!config.clerkWebhookSecret) throw new Error("ENABLE_BILLING requires CLERK_WEBHOOK_SIGNING_SECRET for account deletion");
     const mode = liveMode ? "live" : "test";
     config.stripeSecretKey = required(env, "STRIPE_SECRET_KEY", new RegExp(`^(?:sk|rk)_${mode}_[A-Za-z0-9]+$`));
     config.stripePriceId = required(env, "STRIPE_PROFESSIONAL_PRICE_ID", /^price_[A-Za-z0-9]+$/);

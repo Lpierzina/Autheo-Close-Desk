@@ -60,12 +60,12 @@ export default function TokenizationPage() {
       </Card>
 
       <p className="mt-6 text-[13px] leading-relaxed text-ink-3">
-        This page is information only. It does not ask for a wallet address, investor information or deal files, and there is nothing to sign up for
-        here.
+        No wallet address, investor information or deal files are needed. If you have a Close Desk account, you can optionally register your interest there.
       </p>
 
-      <div className="mt-8">
+      <div className="mt-8 flex flex-wrap gap-3">
         <ButtonLink href="/">Back to Close Desk</ButtonLink>
+        <ButtonLink href="/account/#tokenization-inquiry">Account settings</ButtonLink>
       </div>
     </main>
   );

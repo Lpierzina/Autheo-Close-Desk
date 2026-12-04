@@ -9,6 +9,8 @@ test("pricing preserves anonymous access and advertises what is actually availab
   await expect(pricing.getByText("Coming soon", { exact: true })).toHaveCount(2);
   const privacy = page.getByRole("region", { name: "Privacy and security" });
   await expect(privacy).toContainText("Your financial records are processed in your browser.");
+  await expect(privacy).toContainText("Clerk handles sign-in and identity, and Stripe handles payments.");
+  await expect(privacy).toContainText("optional business profile details");
   if (process.env.CLOSE_DESK_SCREENSHOTS) {
     await pricing.screenshot({ path: path.join(process.env.CLOSE_DESK_SCREENSHOTS, "close_desk_pricing.png") });
   }
