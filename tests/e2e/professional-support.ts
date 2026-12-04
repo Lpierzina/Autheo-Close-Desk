@@ -69,22 +69,31 @@ export async function mockProfessional(context: BrowserContext, baseURL: string,
   await context.route(`${baseURL}/api/subscription`, (route) => route.fulfill({ json: {
     subscription: { status: professional ? "active" : "none" },
   } }));
+  await context.route(`${baseURL}/api/me`, (route) => route.fulfill({ json: {
+    id: accountId, primaryEmail: "closing-team@example.test", emailVerified: professional,
+    firstName: "Casey", lastName: "Morgan", status: "active", createdAt: "2025-02-13T12:00:00Z",
+    preferences: { theme: "system", companyName: null, jobTitle: null, accountType: null },
+  } }));
+  await context.route(`${baseURL}/api/preferences`, (route) => route.fulfill({ json: {
+    theme: "system",
+  } }));
 
   return {
     log,
-    async assertTraffic(canaries: string[], { subscriptionChecked = false } = {}) {
+    async assertTraffic(canaries: string[], { accountPageVisited = false } = {}) {
       const { network } = await log.since();
       expect(network.some(({ url }) => url === `${baseURL}${chunk.route}`), "real app requested the mocked lazy Clerk asset").toBe(true);
       expect(network.some(({ url }) => url === `${baseURL}/api/config`)).toBe(true);
       expect(network.some(({ url }) => url === `${baseURL}/api/entitlements`)).toBe(true);
-      expect(network.some(({ url }) => url === `${baseURL}/api/subscription`)).toBe(subscriptionChecked);
+      expect(network.some(({ url }) => url === `${baseURL}/api/subscription`)).toBe(accountPageVisited);
+      expect(network.some(({ url }) => url === `${baseURL}/api/me`)).toBe(accountPageVisited);
       for (const { url, method, body, headers } of network) {
         const address = new URL(url);
         expect(address.origin, url).toBe(baseURL);
         expect(method, url).toBe("GET");
         expect(body, url).toBeNull();
         if (address.pathname.startsWith("/api/")) {
-          expect(["/api/config", "/api/entitlements", "/api/subscription"]).toContain(address.pathname);
+          expect(["/api/config", "/api/entitlements", "/api/subscription", "/api/me", "/api/preferences"]).toContain(address.pathname);
           expect(address.search, "account traffic/query must not include any deal context").toBe("");
           expect(headers.authorization, url).toBe(address.pathname === "/api/config" ? undefined : `Bearer ${token}`);
           expect(headers.cookie, url).toBeUndefined();

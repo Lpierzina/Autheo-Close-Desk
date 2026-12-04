@@ -86,7 +86,9 @@ test("mock Clerk SDK + mock account API: Professional vault, local branded PDF a
   const deal = markedDeal();
   const mock = await mockProfessional(context, baseURL!, true);
   await page.goto("/account/");
-  await expect(page.getByText("Signed in · Professional")).toBeVisible();
+  const billing = page.getByRole("region", { name: "Subscription and features" });
+  await expect(billing.getByText("Professional", { exact: true })).toBeVisible();
+  await expect(billing).toContainText("Up to 10 active deals on this device");
   await expect(page.getByRole("button", { name: "Open billing portal" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Subscribe to Professional" })).toHaveCount(0);
   await page.getByRole("main").getByRole("link", { name: "My Deals" }).click();
@@ -251,13 +253,15 @@ test("mock Clerk SDK + mock account API: Professional vault, local branded PDF a
   await expect(page.getByRole("heading", { name: "My Deals" })).toBeVisible();
   await expect(page.getByText("Sign in with a Professional account to open your encrypted vault.")).toBeVisible();
   await expect(page.getByText(deal.dashboardName, { exact: true })).toHaveCount(0);
-  await mock.assertTraffic(deal.canaries, { subscriptionChecked: true });
+  await mock.assertTraffic(deal.canaries, { accountPageVisited: true });
 });
 
 test("mock Clerk SDK + mock account API: a signed-in Free account is denied the Professional vault and reports", async ({ page, context, baseURL }) => {
   const mock = await mockProfessional(context, baseURL!, false);
   await page.goto("/account/");
-  await expect(page.getByText("Signed in · Free")).toBeVisible();
+  const billing = page.getByRole("region", { name: "Subscription and features" });
+  await expect(billing.getByText("Free", { exact: true })).toBeVisible();
+  await expect(billing.getByRole("status")).toHaveText("No subscription");
   await expect(page.getByRole("button", { name: "Subscribe to Professional" })).toBeVisible();
   await page.getByRole("main").getByRole("link", { name: "My Deals" }).click();
   await expect(page.getByRole("heading", { name: "My Deals" })).toBeVisible();
@@ -271,5 +275,5 @@ test("mock Clerk SDK + mock account API: a signed-in Free account is denied the 
   await expect(page.getByTestId("professional-report-register")).toHaveCount(0);
   await expect(page.getByRole("complementary", { name: "Saved deal controls" })).toHaveCount(0);
   expect((await browserStorage(page)).databases).toEqual([]);
-  await mock.assertTraffic([]);
+  await mock.assertTraffic([], { accountPageVisited: true });
 });

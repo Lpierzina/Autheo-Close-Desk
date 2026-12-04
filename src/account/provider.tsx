@@ -17,8 +17,25 @@ interface Entitlements {
 
 type Status = "loading" | "unavailable" | "signed-out" | "signed-in" | "error";
 type ReadPath = "/api/subscription" | "/api/me" | "/api/entitlements" | "/api/preferences";
-type BillingPath = "/api/billing/checkout" | "/api/billing/portal";
+type MutationPath = "/api/billing/checkout" | "/api/billing/portal" | "/api/me/preferences";
 type AccountTheme = "light" | "dark" | "system";
+
+export const accountTypes = {
+  real_estate_sponsor: "Real estate sponsor",
+  investor_operations: "Investor operations",
+  fund_administrator: "Fund administrator",
+  capital_partner: "Capital partner",
+  asset_manager: "Asset manager",
+  other: "Other",
+} as const;
+
+export type AccountType = keyof typeof accountTypes;
+export type BusinessProfile = {
+  companyName: string | null;
+  jobTitle: string | null;
+  accountType: AccountType | null;
+};
+type PreferencePatch = Partial<BusinessProfile & { theme: AccountTheme; tokenizationInquiry: boolean }>;
 
 interface AccountContext {
   status: Status;
@@ -33,7 +50,7 @@ interface AccountContext {
   manage: () => Promise<unknown>;
   read: (path: ReadPath) => Promise<unknown>;
   billing: (action: "checkout" | "portal") => Promise<void>;
-  saveTheme: (theme: AccountTheme) => Promise<unknown>;
+  savePreferences: (preferences: PreferencePatch) => Promise<unknown>;
 }
 
 const Account = createContext<AccountContext | null>(null);
@@ -50,13 +67,16 @@ function entitlementFrom(value: unknown): Entitlements {
 
 // Keep the identity SDK and all outgoing requests at the account boundary. Never pass it
 // a workspace session, deal identifier, file name, logo, error from a deal, or return URL.
-async function request(clerk: Clerk, path: ReadPath | BillingPath | "/api/preferences/theme", method = "GET", theme?: AccountTheme): Promise<unknown> {
-  const token = await clerk.session?.getToken();
-  if (!token) throw new Error("Please sign in again.");
+async function request(clerk: Clerk, path: ReadPath | MutationPath, method = "GET", preferences?: PreferencePatch): Promise<unknown> {
+  const session = clerk.session;
+  const token = await session?.getToken();
+  if (!token || session?.id !== clerk.session?.id || session?.user.id !== clerk.session?.user.id) {
+    throw new Error("Please sign in again.");
+  }
   const response = await fetch(path, {
     method,
-    headers: { Authorization: `Bearer ${token}`, ...(theme ? { "Content-Type": "application/json" } : {}) },
-    body: theme ? JSON.stringify({ theme }) : undefined,
+    headers: { Authorization: `Bearer ${token}`, ...(preferences ? { "Content-Type": "application/json" } : {}) },
+    body: preferences ? JSON.stringify(preferences) : undefined,
     credentials: "omit",
     cache: "no-store",
     redirect: "error",
@@ -115,6 +135,7 @@ export function AccountProvider({ children, onSignOut }: { children: ReactNode; 
       identity.current = id;
       setAccountId(id);
       setAccess(noAccess);
+      if (id) setStatus("loading");
     }
     if (!id) {
       setStatus("signed-out");
@@ -181,6 +202,11 @@ export function AccountProvider({ children, onSignOut }: { children: ReactNode; 
     return clerk.current;
   }
 
+  const read = useCallback((path: ReadPath) => {
+    if (!clerk.current) return Promise.reject(new Error("Sign in is unavailable."));
+    return request(clerk.current, path);
+  }, []);
+
   return <Account.Provider value={{
     status, accountId, billingEnabled,
     professional: status === "signed-in" && access.professional,
@@ -214,8 +240,12 @@ export function AccountProvider({ children, onSignOut }: { children: ReactNode; 
         setStatus("error");
       }
     },
-    read: (path) => request(sdk(), path),
-    saveTheme: (theme) => request(sdk(), "/api/preferences/theme", "POST", theme),
+    read,
+    savePreferences: (preferences) => {
+      // Intentionally construct the body from only the supported account preference fields.
+      const { companyName, jobTitle, accountType, theme, tokenizationInquiry } = preferences;
+      return request(sdk(), "/api/me/preferences", "PATCH", { companyName, jobTitle, accountType, theme, tokenizationInquiry });
+    },
     billing: async (action) => {
       const result = await request(sdk(), action === "checkout" ? "/api/billing/checkout" : "/api/billing/portal", "POST");
       const url = new URL((result as { url?: string })?.url ?? "");
