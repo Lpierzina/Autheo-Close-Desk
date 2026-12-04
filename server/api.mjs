@@ -115,8 +115,9 @@ export function createApi({ env = process.env } = {}) {
     const method = METHODS.get(path);
     try {
       if (!method) throw new ApiError(404, "not_found");
-      if (req.method !== method) {
-        return sendJson(res, 405, { error: "method_not_allowed" }, { Allow: method, Connection: "close" });
+      const probe = path === "/api/health" || path === "/api/ready";
+      if (req.method !== method && !(probe && req.method === "HEAD")) {
+        return sendJson(res, 405, { error: "method_not_allowed" }, { Allow: probe ? "GET, HEAD" : method, Connection: "close" });
       }
 
       if (path === "/api/config") return sendJson(res, 200, publicConfig);

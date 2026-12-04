@@ -1,8 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // The whole app is static files. There is no server runtime, so there is nowhere for a
-  // deal file to be sent: `npm run build` writes the site to out/.
+  // Next emits only static files in out/. The separate Node service serves those files
+  // and handles account/billing requests; reconciliation data stays in the browser.
   output: "export",
   trailingSlash: true,
   images: { unoptimized: true },

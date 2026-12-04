@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { createServer } from "node:http";
 import { once } from "node:events";
+import { createServer as createTcpServer } from "node:net";
 import test from "node:test";
 import Stripe from "stripe";
 import { createApi } from "../../server/api.mjs";
@@ -92,12 +93,34 @@ test("disabled account features preserve public health and configuration", async
   });
   for (const endpoint of ["/api/health", "/api/ready"]) {
     assert.deepEqual(await (await request(endpoint)).json(), { ok: true });
+    const wrongMethod = await request(endpoint, { method: "POST" });
+    assert.equal(wrongMethod.status, 405);
+    assert.equal(wrongMethod.headers.get("allow"), "GET, HEAD");
   }
   assert.equal((await request("/api/me")).status, 404);
   assert.equal((await request("/api/unknown")).status, 404);
   const wrongMethod = await request("/api/config", { method: "POST" });
   assert.equal(wrongMethod.status, 405);
   assert.equal(wrongMethod.headers.get("allow"), "GET");
+  assert.equal((await request("/api/config", { method: "HEAD" })).status, 405);
+});
+
+test("GET and HEAD stay unready if the enabled Professional database is unavailable", async (t) => {
+  // Fail PostgreSQL connections deterministically without relying on DNS or a real database.
+  const unavailable = createTcpServer((socket) => socket.destroy()).listen(0, "127.0.0.1");
+  await once(unavailable, "listening");
+  t.after(() => new Promise((resolve) => unavailable.close(resolve)));
+  const request = await serve(t, {
+    ...env, DATABASE_URL: `postgresql://test@127.0.0.1:${unavailable.address().port}/test`,
+    DATABASE_SSL_MODE: "disable",
+  });
+  for (const method of ["GET", "HEAD"]) {
+    assert.equal((await request("/api/health", { method })).status, 200);
+    const ready = await request("/api/ready", { method });
+    assert.equal(ready.status, 503);
+    assert.equal(ready.headers.get("cache-control"), "no-store");
+    assert.equal(await ready.text(), method === "HEAD" ? "" : '{"error":"not_ready"}');
+  }
 });
 
 test("validates deployment flags, Clerk origins, and Stripe key mode at startup", async () => {
