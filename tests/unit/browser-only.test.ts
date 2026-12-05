@@ -83,8 +83,20 @@ describe("private deal processing stays within browser-only boundaries", () => {
     expect(read(path.join(root, "next.config.ts"))).toMatch(/output:\s*"export"/);
   });
 
-  it("keeps one security policy: the host header file repeats security-headers.json exactly", () => {
+  it("keeps one security policy for the selected deployment source", () => {
     const policy = JSON.parse(read(path.join(root, "security-headers.json"))) as { contentSecurityPolicy: string[]; headerOnlyDirectives: string[]; headers: Record<string, string> };
+    expect(policy.contentSecurityPolicy).toContain("connect-src 'self'");
+    expect(policy.contentSecurityPolicy.join(" ")).not.toMatch(/https?:|\*/);
+
+    const dockerfile = path.join(root, "Dockerfile");
+    if (existsSync(dockerfile)) {
+      // The Professional deployment branch selects Node with the reviewed image.
+      // A root static header rule would override the Clerk-aware Node policy.
+      expect(read(dockerfile)).toBe(read(path.join(root, "deploy/shadw/Dockerfile")));
+      expect(existsSync(path.join(root, "vercel.json"))).toBe(false);
+      return;
+    }
+
     const host = JSON.parse(read(path.join(root, "vercel.json"))) as { headers: { source: string; headers: { key: string; value: string }[] }[] };
     expect(host.headers).toHaveLength(1);
     expect(host.headers[0]?.source).toBe("/(.*)");
@@ -92,8 +104,6 @@ describe("private deal processing stays within browser-only boundaries", () => {
       ...policy.headers,
       "Content-Security-Policy": [...policy.contentSecurityPolicy, ...policy.headerOnlyDirectives].join("; "),
     });
-    expect(policy.contentSecurityPolicy).toContain("connect-src 'self'");
-    expect(policy.contentSecurityPolicy.join(" ")).not.toMatch(/https?:|\*/);
   });
 });
 
