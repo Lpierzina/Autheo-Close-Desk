@@ -24,19 +24,29 @@ If the existing deployment already routes all paths to Node as the public probes
 
 ### Professional-only Dockerfile deployment
 
-The [Dockerfile](../deploy/shadw/Dockerfile) keeps `out/` inside the container and does not publish a second static artifact or include `vercel.json`. To use Shadw's documented root-Dockerfile detection without changing future Free builds, create a **separate Professional deployment source branch** from the reviewed application commit (replace `REVIEWED_SHA`). Do not merge the packaging commit back into the Free source branch.
+The [Dockerfile](../deploy/shadw/Dockerfile) keeps `out/` inside the container; it does not publish a separate static artifact or include `vercel.json`. Use the existing **`cursor/shadw-professional-deploy-b4e1`** branch as the Professional deployment source. It has a root Dockerfile and no `vercel.json`. **Do not merge that deployment branch into `main`**: a root Dockerfile changes auto-detection for Free as well. Keep Free pointed at `main`.
 
-```sh
-git worktree add -b close-desk-pro-deploy ../close-desk-pro-deploy REVIEWED_SHA
-cd ../close-desk-pro-deploy
-cp deploy/shadw/Dockerfile Dockerfile
-git rm vercel.json
-git add Dockerfile
-git commit -m "Select the Shadw container lane for Professional"
-git push -u origin close-desk-pro-deploy
+In the Professional project's **Settings → Build**, use the repository root, automatic Dockerfile detection, and clear framework/static overrides (especially an output directory of `out`). The image owns install/build/start; the `.dockerignore` excludes environment files and the image has no build arguments for credentials. Set the preview-scope runtime variables, then select the Professional branch in DevHub or use this body with the [Git deployment API](https://dev.autheo.com/docs/api-reference/deployments/create-a-deployment):
+
+```json
+{
+  "repo_url": "https://github.com/Lpierzina/Autheo-Close-Desk",
+  "project": "autheo-close-desk-pro",
+  "branch": "cursor/shadw-professional-deploy-b4e1",
+  "root_dir": ".",
+  "target": "preview"
+}
 ```
 
-In the Professional project's **Settings → Build**, use the repository root, automatic Dockerfile detection, and clear framework/static overrides (especially an output directory of `out`). The image owns install/build/start; the `.dockerignore` excludes environment files and the image has no build arguments for credentials. Run repository checks on the reviewed application commit, which still contains the Free static header file. Deploy the Professional source branch as a preview first using the Professional project and a matching preview runtime configuration, or send `project: "autheo-close-desk-pro"`, `branch: "close-desk-pro-deploy"`, `target: "preview"` with the repository URL to the [Shadw Git deploy API](https://shadw.cloud/docs/api-reference/deployments/create-a-deployment). Check the deployment reports a container and that the HTTPS URL serves the Node policy. After validation, configure the Professional project's production branch to the Professional deployment source branch and deploy it with production runtime values. Verify the public hostname again after cutover. A root Dockerfile can select the build lane from Git, but neither a `vercel.json` rewrite nor a Dockerfile changes an independent gateway override or the project's runtime secrets/private networking.
+Confirm the deploy log cloned the Professional branch, selected a container, and that HTTPS serves the Node policy. After validation, change only the Professional project's production branch to `cursor/shadw-professional-deploy-b4e1` and deploy with production runtime values. Verify the public hostname again after cutover. A root Dockerfile selects the build lane from Git; it cannot change an independent gateway override or configure private networking.
+
+#### If `BUILDER_V2_UNAVAILABLE` appears
+
+[DevHub deployment `dpl-a416eb4e3c`](https://dev.autheo.com/deploy/dpl-a416eb4e3c) failed on `autheo-devhub-1` with `OCI source builds require the runsc BuildExecutor`, after cloning `main` and before any Dockerfile step. This is separate from the earlier Hybrid runtime-probe timeout and from PostgreSQL readiness. The runtime-only environment notice is informational. Do not retry the same build or put secrets in build scope to work around this error.
+
+- Ask DevHub support to enable the `runsc` BuildExecutor on `autheo-devhub-1` or route the Professional build to an eligible worker, while retaining runtime placement with access to the private PostgreSQL endpoint. Include the deployment ID and exact error. Using the correct branch won't supply a missing builder.
+- [Shadw advertises deployment from a container image](https://shadw.cloud/). If the Professional project exposes that source type and DevHub confirms it skips the Git OCI source builder, build the existing Dockerfile in an approved builder, publish to your authorized registry, and deploy the immutable image digest as a preview. Use the same runtime-only variables and private network. The public Git deploy API above is for Git, not an image reference; don't substitute an image for `repo_url`. If the option is not exposed, ask DevHub for the supported image-import workflow rather than guessing an API or changing runtime isolation.
+- If Free's project saved an OCI or Docker override, clear it in **Settings → Build** after the Free source is restored; continue deploying `main` with its existing Free settings. Do not promote a Professional preview until the runtime checks and real Clerk sign-in pass.
 
 ### Run the database check from the app runtime
 

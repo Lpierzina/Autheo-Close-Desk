@@ -84,6 +84,8 @@ describe("private deal processing stays within browser-only boundaries", () => {
   });
 
   it("keeps one security policy: the host header file repeats security-headers.json exactly", () => {
+    // A root Dockerfile selects the OCI build lane on Shadw; main is the Free source.
+    expect(existsSync(path.join(root, "Dockerfile"))).toBe(false);
     const policy = JSON.parse(read(path.join(root, "security-headers.json"))) as { contentSecurityPolicy: string[]; headerOnlyDirectives: string[]; headers: Record<string, string> };
     const host = JSON.parse(read(path.join(root, "vercel.json"))) as { headers: { source: string; headers: { key: string; value: string }[] }[] };
     expect(host.headers).toHaveLength(1);
