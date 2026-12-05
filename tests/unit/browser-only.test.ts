@@ -83,18 +83,19 @@ describe("private deal processing stays within browser-only boundaries", () => {
     expect(read(path.join(root, "next.config.ts"))).toMatch(/output:\s*"export"/);
   });
 
-  it("keeps one security policy: the host header file repeats security-headers.json exactly", () => {
+  it("leaves CSP to the document and Node instead of overriding it at the shared edge", () => {
     // A root Dockerfile selects the OCI build lane on Shadw; main is the Free source.
     expect(existsSync(path.join(root, "Dockerfile"))).toBe(false);
-    const policy = JSON.parse(read(path.join(root, "security-headers.json"))) as { contentSecurityPolicy: string[]; headerOnlyDirectives: string[]; headers: Record<string, string> };
+    const policy = JSON.parse(read(path.join(root, "security-headers.json"))) as { contentSecurityPolicy: string[]; headers: Record<string, string> };
     const host = JSON.parse(read(path.join(root, "vercel.json"))) as { headers: { source: string; headers: { key: string; value: string }[] }[] };
     expect(host.headers).toHaveLength(1);
     expect(host.headers[0]?.source).toBe("/(.*)");
-    expect(Object.fromEntries((host.headers[0]?.headers ?? []).map((h) => [h.key, h.value]))).toEqual({
-      ...policy.headers,
-      "Content-Security-Policy": [...policy.contentSecurityPolicy, ...policy.headerOnlyDirectives].join("; "),
-    });
+    const headers = Object.fromEntries((host.headers[0]?.headers ?? []).map((h) => [h.key, h.value]));
+    expect(headers).toEqual(policy.headers);
+    // frame-ancestors is header-only; static hosting still blocks framing via XFO.
+    expect(headers["X-Frame-Options"]).toBe("DENY");
     expect(policy.contentSecurityPolicy).toContain("connect-src 'self'");
+    expect(policy.contentSecurityPolicy).toContain("worker-src 'none'");
     expect(policy.contentSecurityPolicy.join(" ")).not.toMatch(/https?:|\*/);
   });
 });

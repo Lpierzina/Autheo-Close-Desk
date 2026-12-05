@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
+import { resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+import edgeConfig from "../../vercel.json";
 import {
   EMPTY_STORAGE,
   HEADER,
@@ -172,16 +174,15 @@ test.describe("deal data stays in the browser", () => {
     expect((await log.since(loaded)).network).toHaveLength(2);
   });
 
-  test("the policy inside the page blocks other origins even when the host sends no security headers", async ({ page, context }) => {
-    // Serve the same files with the response headers stripped, as a plain static host would.
-    await context.route("**/*", async (route) => {
-      const response = await route.fetch();
-      const headers = { ...response.headers() };
-      for (const name of ["content-security-policy", "x-frame-options", "referrer-policy", "permissions-policy"]) delete headers[name];
-      await route.fulfill({ response, headers });
-    });
+  test("the Free static export still blocks other origins without an edge CSP header", async ({ page, baseURL }) => {
+    // Serve the actual export with the shared edge headers, bypassing Node's HTML rewrite.
+    const headers = Object.fromEntries(edgeConfig.headers.flatMap((rule) => rule.headers.map(({ key, value }) => [key, value])));
+    await page.route(`${baseURL}/reconcile/`, (route) => route.fulfill({
+      path: resolve(__dirname, "../../out/reconcile/index.html"), headers,
+    }));
     const response = await page.goto("/reconcile/");
     expect(response?.headers()["content-security-policy"]).toBeUndefined();
+    expect(response?.headers()["x-frame-options"]).toBe("DENY");
     await expect(page.getByRole("heading", { name: "Select CSV files" })).toBeVisible();
 
     const blocked = await page.evaluate(
