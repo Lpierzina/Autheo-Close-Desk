@@ -1,0 +1,19 @@
+# Only inputs to the opt-in Professional image.
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!next.config.ts
+!postcss.config.mjs
+!tsconfig.json
+!security-headers.json
+!src/
+!src/**
+!server/
+!server/**
+!scripts/
+!scripts/serve.mjs
+!scripts/db.mjs
+!scripts/shadw-start.sh
+!scripts/static-csp.mjs
+**/.env*
