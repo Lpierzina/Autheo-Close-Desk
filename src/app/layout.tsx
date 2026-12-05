@@ -7,7 +7,6 @@ import faviconLight from "@/assets/brand/favicon-light.png";
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import { AppProviders } from "@/components/professional/providers";
 import { THEME_INIT_SCRIPT } from "@/theme/preference";
-import policy from "../../security-headers.json";
 
 export const metadata: Metadata = {
   title: { default: "Autheo Close Desk", template: "%s · Autheo Close Desk" },
@@ -24,18 +23,10 @@ export const metadata: Metadata = {
   },
 };
 
-/**
- * The static, Free-only fallback limits requests to this site. The Node service tightens
- * inline scripts to build hashes and adds the configured Clerk API to connect-src.
- * `next dev` needs eval and a websocket for hot reload, so the policy is production-only.
- */
-const contentSecurityPolicy = policy.contentSecurityPolicy.join("; ");
-
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        {process.env.NODE_ENV === "production" ? <meta httpEquiv="Content-Security-Policy" content={contentSecurityPolicy} /> : null}
         <meta name="color-scheme" content="light dark" />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>

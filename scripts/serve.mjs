@@ -38,7 +38,12 @@ function documentFor(file) {
   const directives = policy.contentSecurityPolicy.map((directive) => {
     const name = directive.split(" ")[0];
     if (name === "script-src") return [directive.replace(" 'unsafe-inline'", ""), ...hashes].join(" ");
-    return name === "connect-src" && clerkOrigin ? `${directive} ${clerkOrigin}` : directive;
+    if (clerkOrigin) {
+      if (name === "connect-src") return `${directive} ${clerkOrigin}`;
+      // The bundled Clerk SDK uses a blob URL for its session timer worker.
+      if (name === "worker-src") return "worker-src blob:";
+    }
+    return directive;
   });
   const meta = directives.join("; ");
   const document = {
