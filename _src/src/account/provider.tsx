@@ -91,9 +91,16 @@ function initialize() {
   return initialization ??= (async () => {
     try {
       const response = await fetch("/api/config", { credentials: "omit", cache: "no-store", signal: AbortSignal.timeout(8_000) });
-      if (!response.ok) return null; // Static-only hosts have no account API.
+      // Static-only hosts either return 404 or serve the HTML homepage as a successful fallback.
+      if (response.status === 404 ||
+          (response.ok && /^text\/html(?:\s*;|$)/i.test(response.headers.get("content-type") ?? ""))) return null;
+      if (!response.ok) throw new Error("Could not load account configuration.");
       const config: PublicConfig = await response.json();
-      if (!config.professionalEnabled || typeof config.clerkPublishableKey !== "string") return null;
+      if (config?.professionalEnabled === false) return null;
+      if (config?.professionalEnabled !== true || typeof config.billingEnabled !== "boolean" ||
+          typeof config.clerkPublishableKey !== "string" || !config.clerkPublishableKey) {
+        throw new Error("Invalid account configuration.");
+      }
       const { Clerk } = await import("@clerk/clerk-js/no-rhc");
       const clerk = new Clerk(config.clerkPublishableKey);
       const returnUrl = `${window.location.origin}/account/`;
