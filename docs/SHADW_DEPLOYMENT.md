@@ -2,6 +2,8 @@
 
 This runbook distinguishes public probe results from settings and integrations that require operator verification. The [DevHub deployment API documentation](https://dev.autheo.com/docs/api-reference/deployments/create-a-deployment) points to the Shadw API; [Shadw’s getting-started guide](https://shadw.cloud/docs/getting-started) describes Git builds, Dockerfile containers, runtime environment scopes, and deployment promotion. Do not change the existing public deployment during a staging setup.
 
+For a new no-build Free preview on Shadw, use the [DevHub static format lane](DEVHUB_DEPLOYMENT.md#free-devhub-static-format). The Node service and its existing domains are covered below.
+
 The [public Close Desk application](https://autheo-close-desk.shadw.app/) returned HTTP 200 on `/api/health`, `/api/ready` and `/api/config` on December 4, 2026. Both Professional and billing were disabled. Those checks do not exercise PostgreSQL, Clerk, or the branch in this runbook. No change was made to the public deployment.
 
 ## Repair the existing Professional deployment

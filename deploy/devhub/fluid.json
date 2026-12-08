@@ -1,0 +1,5 @@
+{
+  "project": "autheo-close-desk-free",
+  "static_dir": "site",
+  "routes": [{ "pattern": "/", "target": "static" }]
+}

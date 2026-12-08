@@ -1,4 +1,5 @@
-@import "tailwindcss";
+/* Scan app sources only, so the committed DevHub export cannot affect its next build. */
+@import "tailwindcss" source("../");
 
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
