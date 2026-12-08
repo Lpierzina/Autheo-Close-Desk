@@ -2,6 +2,8 @@
 
 Phase 1 uses PostgreSQL 13+ for professional accounts, billing, entitlements, preferences, webhook deduplication, and audit records. Reconciliation files, rows, and workspaces stay in the browser and do not belong in this database.
 
+Run the checkout's database commands from `_src/`, which contains `package.json`, `scripts/`, and `migrations/`. In an assembled runtime use its application working directory.
+
 ## Connect to the existing Shadw PostgreSQL instance
 
 1. Select the existing **close desk test** resource in San Jose. Do not allocate a replacement. Confirm the actual PostgreSQL database name, not just the resource label. Inspect the provider's host, port, route and CA details without copying URLs into any shared output.

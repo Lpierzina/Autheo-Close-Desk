@@ -2,7 +2,7 @@
 
 This runbook distinguishes public probe results from settings and integrations that require operator verification. The [DevHub deployment API documentation](https://dev.autheo.com/docs/api-reference/deployments/create-a-deployment) points to the Shadw API; [Shadw’s getting-started guide](https://shadw.cloud/docs/getting-started) describes Git builds, Dockerfile containers, runtime environment scopes, and deployment promotion. Do not change the existing public deployment during a staging setup.
 
-For a new no-build Free preview on Shadw, use the [DevHub static format lane](DEVHUB_DEPLOYMENT.md#free-devhub-static-format). The Node service and its existing domains are covered below.
+Use the [repository-root static deployment](DEVHUB_DEPLOYMENT.md#free-devhub-static-format) for Free. For Professional deployments of this layout, set Root Directory to `_src` on a preview before redeploying a live project; a repository-root deploy now serves only Free.
 
 The [public Close Desk application](https://autheo-close-desk.shadw.app/) returned HTTP 200 on `/api/health`, `/api/ready` and `/api/config` on December 4, 2026. Both Professional and billing were disabled. Those checks do not exercise PostgreSQL, Clerk, or the branch in this runbook. No change was made to the public deployment.
 
@@ -26,21 +26,21 @@ If the existing deployment already routes all paths to Node as the public probes
 
 ### Professional-only Dockerfile deployment
 
-Use this lane only if a replacement Node runtime is needed and the OCI builder is available. The [Dockerfile](../deploy/shadw/Dockerfile) keeps `out/` inside the container; it does not publish a separate static artifact or include `vercel.json`. The existing **`cursor/shadw-professional-deploy-b4e1`** branch has a root Dockerfile and no `vercel.json`. **Do not merge that deployment branch into `main`**: a root Dockerfile changes auto-detection for Free as well. Keep Free pointed at `main`.
+Use this lane when the OCI builder is available. The [Professional Dockerfile](../_src/Dockerfile) keeps `out/` inside the container; it does not publish a separate static artifact or include `vercel.json`. It is only auto-detected when the Professional project selects `_src`. The historical `cursor/shadw-professional-deploy-b4e1` branch used a root Dockerfile; keep that branch separate from the default Free deployment.
 
-In the Professional project's **Settings → Build**, use the repository root, automatic Dockerfile detection, and clear framework/static overrides (especially an output directory of `out`). The image owns install/build/start; the `.dockerignore` excludes environment files and the image has no build arguments for credentials. Set the preview-scope runtime variables, then select the Professional branch in DevHub or use this body with the [Git deployment API](https://dev.autheo.com/docs/api-reference/deployments/create-a-deployment):
+In the Professional project's **Settings → Build**, use `_src` as Root Directory, enable Dockerfile detection, and clear framework/static overrides (especially an output directory of `out`). The image owns install/build/start; `_src/.dockerignore` excludes environment files and the image has no build arguments for credentials. Set the preview-scope runtime variables, then select the branch containing this layout in DevHub or use this body with the [Git deployment API](https://dev.autheo.com/docs/api-reference/deployments/create-a-deployment):
 
 ```json
 {
   "repo_url": "https://github.com/Lpierzina/Autheo-Close-Desk",
   "project": "autheo-close-desk-pro",
-  "branch": "cursor/shadw-professional-deploy-b4e1",
-  "root_dir": ".",
+  "branch": "main",
+  "root_dir": "_src",
   "target": "preview"
 }
 ```
 
-Confirm the deploy log cloned the Professional branch, selected a container, and that HTTPS serves the Node policy. After validation, change only the Professional project's production branch to `cursor/shadw-professional-deploy-b4e1` and deploy with production runtime values. Verify the public hostname again after cutover. A root Dockerfile selects the build lane from Git; it cannot change an independent gateway override or configure private networking.
+Confirm the deploy log selected `_src` and a container, and that HTTPS serves the Node policy. After validation, update only the Professional project's production root to `_src` and deploy with its production runtime values. Verify the public hostname again after cutover. The Dockerfile selects the build lane; it cannot change an independent gateway override or configure private networking.
 
 #### If `BUILDER_V2_UNAVAILABLE` appears
 
@@ -71,7 +71,7 @@ Confirm the deploy log cloned the Professional branch, selected a container, and
 
 ## 2. Establish staging runtime and database
 
-- [ ] Build/test the chosen commit with Node 22 (`npm ci`, `npm run build`, `npm run test:deployment`). Deploy it as a Node service with `npm start` or the direct `node scripts/serve.mjs` launcher when the supervisor requires it. Confirm the runtime artifact includes `out/`, production dependencies and Node sources. Confirm routing with credentials and both paid feature flags absent/off.
+- [ ] Build/test the chosen commit from `_src/` with Node 22 (`npm ci`, `npm run build`, `npm run test:deployment`). Deploy it as a Node service with `npm start` or the direct `node scripts/serve.mjs` launcher when the supervisor requires it. Confirm the runtime artifact includes `out/`, production dependencies and Node sources. Confirm routing with credentials and both paid feature flags absent/off.
 - [ ] Follow [database setup](DATABASE_SETUP.md) in order: bootstrap, verify previous object ownership if upgrading, check status, migrate, confirm status, apply grants, and validate both permitted operations and denials. Verify from the actual private app and job routes. Do not run migration from the app startup or expose `DATABASE_MIGRATION_URL` to the web service.
 - [ ] Set runtime-only `NODE_ENV=production` and the canonical `APP_URL`. Store `DATABASE_URL`, Clerk secrets, and Stripe secrets as sensitive values scoped to staging. Use the exact same origins and environment-specific provider keys for redirects, session verification, and webhook delivery. See [Clerk setup](CLERK_SETUP.md) and [Stripe setup](STRIPE_SETUP.md). Do not put database or provider secrets in build-time or public client variables. Leave billing off until Stripe test configuration and webhook coverage are ready.
 

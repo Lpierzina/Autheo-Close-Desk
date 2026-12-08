@@ -1,6 +1,6 @@
 # Phase 1 database acceptance
 
-This checklist supplements the [Phase 1 release gates](PHASE1_ACCEPTANCE.md). Local tests use disposable PostgreSQL and synthetic Clerk/Stripe events. They do not prove a live Shadw deployment, webhook delivery, or payment.
+This checklist supplements the [Phase 1 release gates](PHASE1_ACCEPTANCE.md). Run local commands from `_src/`. Tests use disposable PostgreSQL and synthetic Clerk/Stripe events. They do not prove a live Shadw deployment, webhook delivery, or payment.
 
 ## Local release checks
 
