@@ -2,7 +2,7 @@
 
 ## Reproduce local checks
 
-Use Node 22. Start with `npm ci`; review `npm audit` and scan the branch for secrets. Run `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:api`, `npm run build`, and `npm run test:e2e`. `npm run check` runs the main checks. The browser suite tests the production static export with the account service disabled by default.
+Use Node 22 and run the commands below from `_src/`. Start with `npm ci`; review `npm audit` and scan the branch for secrets. Run `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:api`, `npm run build`, and `npm run test:e2e`. `npm run check` runs the main checks. The browser suite tests the production static export with the account service disabled by default.
 
 The original Phase 1 local run passed 131 unit/session tests (including disposable PostgreSQL migrations), six API tests against PostgreSQL, 43 production-build browser tests, and the 20,000-row scale test. These are historical results, not acceptance for the account database update. The paid browser flow substitutes the Clerk SDK and account responses in Playwright and exercises real workspace, report, IndexedDB and backup code. It inspects outbound request URLs, headers and bodies and stored binary data for synthetic deal markers. Provider-hosted flows and the DevHub runtime still require staging verification. A build with synthetic server credential canaries contained none of the canaries in `out/`.
 
