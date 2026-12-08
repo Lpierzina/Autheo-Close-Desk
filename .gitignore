@@ -1,6 +1,7 @@
 node_modules/
 .next/
 out/
+/deploy/devhub/_src/.stage-*/
 coverage/
 test-results/
 playwright-report/

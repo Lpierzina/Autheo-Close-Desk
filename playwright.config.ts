@@ -1,10 +1,12 @@
 import { defineConfig } from "@playwright/test";
 
 const port = Number(process.env.E2E_PORT ?? 4173);
+const devhubStatic = process.env.E2E_DEVHUB_STATIC === "1";
 
 /**
  * The end-to-end tests run against the production build in `out/`, served by the same
- * static server the deployment can use. Run `npm run build` first.
+ * Node server the deployment can use. Run `npm run build` first. The DevHub
+ * smoke mode serves the committed Free files directly with no Close Desk API.
  *
  * They drive the Chrome installed on this machine. Set E2E_BROWSER_CHANNEL=chromium
  * to use Playwright's own browser instead (after `npx playwright install chromium`).
@@ -27,7 +29,9 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   webServer: {
-    command: "node scripts/serve.mjs",
+    command: devhubStatic
+      ? `python3 -m http.server ${port} --bind 127.0.0.1 --directory deploy/devhub/site`
+      : "node scripts/serve.mjs",
     env: { PORT: String(port), HOST: "127.0.0.1" },
     url: `http://127.0.0.1:${port}/`,
     reuseExistingServer: false,

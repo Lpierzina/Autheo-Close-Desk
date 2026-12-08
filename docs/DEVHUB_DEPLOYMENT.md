@@ -1,5 +1,26 @@
 # Deploy to Autheo DevHub
 
+## Free: DevHub static format
+
+The Free deployment root is [`deploy/devhub/`](../deploy/devhub), which follows the [DevHub static format](https://devhub-format-3.couchflare.app/). Its `fluid.json` and root `vercel.json` select a committed `site/`; `site/vercel.json` also supports selecting the output directory directly on Vercel. The repository root still holds the Next.js generator and the independent Professional Node service.
+
+1. Rebuild and validate the Free package from the repository root with Node 22 and Python 3:
+
+   ```sh
+   npm ci --no-audit --no-fund
+   npm run build:devhub
+   npm run check:devhub
+   git clone https://github.com/autheo-os/devhub-format.git /tmp/devhub-format
+   python3 /tmp/devhub-format/tools/check_format.py deploy/devhub
+   npm run test:e2e:devhub
+   ```
+
+   Commit the refreshed `deploy/devhub/site/` and `deploy/devhub/vercel.json` with the source changes. The checker may warn about Next's root-absolute asset and navigation URLs. Use a dedicated hostname with `site/` served at `/`; the package is not intended for a URL prefix such as `/site/`. For a plain local preview, use `python3 -m http.server 4200 --directory deploy/devhub/site`.
+2. Connect this repository to a separate Free preview project such as `autheo-close-desk-free`. Set **Root Directory** to `deploy/devhub` (`"root_dir": "deploy/devhub"` in the [Git deployment API](https://dev.autheo.com/docs/api-reference/deployments/create-a-deployment)). Select the static lane with output `site`; clear saved Next.js or install/build/start overrides. No environment variables or service ports are needed. Do not select the repository root or change the Professional project's root or routing.
+3. Confirm the preview logs show no install or build. Open `/`, reload `/guide/` and `/reconcile/` directly, and run the synthetic sample through CSV export. Check that the host serves `/_next/` assets and route payloads, returns `404` for `/api/config`, and does not expose `_src/` or server source. Verify `X-Frame-Options: DENY` on documents and the CSP meta tag in the exported HTML. There are no API health probes, accounts, or billing on this static lane. Promote only after the preview passes; roll back by redeploying a known-good static commit.
+
+## Professional: Node web service
+
 Start with a separate DevHub staging app and test-mode integrations. Do not change the existing public deployment during staging. See the [Shadw Professional repair procedure](SHADW_DEPLOYMENT.md#repair-the-existing-professional-deployment) for the existing Professional hostname, header precedence, and runtime database diagnostics.
 
 1. In [Autheo DevHub](https://dev.autheo.com/), select the authorized project and connect to the existing `close desk test` Shadw database as described in [Database setup](DATABASE_SETUP.md). Do not provision another database for this integration. Verify the app and migration job are placed on a network that can resolve and reach it; a database container’s loopback address is not the app container’s loopback address.
