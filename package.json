@@ -13,7 +13,7 @@
     "check:devhub": "node deploy/devhub/_src/package.mjs --check",
     "start": "node scripts/serve.mjs",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "NEXT_TELEMETRY_DISABLED=1 next typegen && tsc --noEmit",
     "test": "vitest run",
     "test:scale": "SCALE=1 vitest run tests/perf --disable-console-intercept",
     "test:e2e": "playwright test",
