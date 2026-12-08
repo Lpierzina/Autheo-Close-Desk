@@ -23,6 +23,17 @@ test("direct navigation works without a Node API or exposed project sources", as
   await expect(page.getByText("Sign-in is not available on this deployment.", { exact: false })).toBeVisible();
 });
 
+test("DevHub's HTTP 200 static fallback does not look like a temporary account outage", async ({ page, request }) => {
+  const homepage = await request.get("/");
+  await page.route("**/api/config", (route) => route.fulfill({ response: homepage }));
+
+  await page.goto("/account/");
+  await expect(page.getByText("Sign-in is not available on this deployment.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Retry" })).toHaveCount(0);
+  await page.getByRole("link", { name: "Open the Free workspace" }).click();
+  await expect(page.getByRole("heading", { name: "Select CSV files" })).toBeVisible();
+});
+
 test("static navigation preserves the in-memory Free workspace", async ({ page }) => {
   await page.goto("/reconcile/");
   await selectSampleFiles(page);

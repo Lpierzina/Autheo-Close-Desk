@@ -2,6 +2,22 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { mockProfessional } from "./professional-support";
 
+for (const [failure, response] of [
+  ["a gateway outage", { status: 503, contentType: "text/html", body: "<h1>Service unavailable</h1>" }],
+  ["an invalid configuration", { json: { professionalEnabled: true, billingEnabled: false } }],
+] as const) {
+  test(`account settings can retry after ${failure}`, async ({ baseURL, context, page }) => {
+    await mockProfessional(context, baseURL!, false);
+    await context.route(`${baseURL}/api/config`, (route) => route.fulfill(response), { times: 1 });
+
+    await page.goto("/account/");
+    const identity = page.getByRole("region", { name: "Close Desk account" });
+    await expect(identity.getByRole("alert")).toContainText("The account service is temporarily unavailable.");
+    await identity.getByRole("button", { name: "Retry" }).click();
+    await expect(identity).toContainText("Casey Morgan");
+  });
+}
+
 test("account settings show identity and plan; optional profile and theme stay separate from deal data", async ({ baseURL, context, page }) => {
   const { log } = await mockProfessional(context, baseURL!, false);
   let preferences: { theme: string; companyName: string | null; jobTitle: string | null; accountType: string | null; tokenizationInquiry: boolean } = {

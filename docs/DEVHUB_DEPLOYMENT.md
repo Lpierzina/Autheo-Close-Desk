@@ -37,6 +37,21 @@ To promote, confirm the approved app origin, database access and migrations, and
 
 Turn off payment traffic deliberately: disabling billing disables Stripe processing in this service, including deletion cleanup for customers with billing references. If an environment with paying customers must stop new sales while continuing billing operations, first coordinate Checkout availability and webhook/deletion coverage with the operator; do not leave customers with active subscriptions and no cancellation path.
 
+### Account page loads but Clerk sign-in is unavailable
+
+On the **Professional** hostname, check the response status and content type before changing credentials:
+
+```sh
+origin='https://your-professional-host.example'
+for endpoint in health config ready; do
+  curl -sS -o /dev/null -w "/api/$endpoint: %{http_code} %{content_type}\n" "$origin/api/$endpoint"
+done
+```
+
+- **`200 text/html`** (often the homepage) or **`404`** on `/api/config` means the request is not reaching the account config handler. A successful account page load only proves the static files are being served. Runtime variables cannot enable Clerk on a static deployment. In the Professional project's build settings, select `_src` as Root Directory, clear the static/framework output override (including `site` or `out`), and use a Node web service (`npm ci`, `npm run build`, `npm start`) or the [Professional Dockerfile](SHADW_DEPLOYMENT.md#professional-only-dockerfile-deployment). Route all paths, including `/api/*`, to Node; remove any homepage fallback in front of it. Redeploy to the same environment scope as the runtime variables. Keep the Free project's root at `.`.
+- **`200 application/json`** on `/api/health` and `/api/config` confirms the API is reachable. Check that the config body reports `professionalEnabled: true`. For the first Clerk test, set `NODE_ENV=production`, `ENABLE_PROFESSIONAL=true`, `ENABLE_BILLING=false`, and `APP_URL` to the exact Professional HTTPS origin. Use keys from the same Clerk test instance and configure the `/account/` return URL there. `ENABLE_BILLING=true` requires Stripe credentials and a price at startup; it is not needed for sign-in.
+- **`503`** on `/api/ready` with a healthy `/api/health` means the Node process is up but account dependencies are not ready. Follow the [runtime database and migration checks](SHADW_DEPLOYMENT.md#run-the-database-check-from-the-app-runtime). When all three endpoints return JSON with status `200`, test sign-in with a disposable Clerk user and confirm the redirect back to `/account/`.
+
 ## Free-only smoke deploy and runtime packaging
 
 The Next.js build only emits static pages. `npm start` starts the separate, long-running Node HTTP listener, which serves both `out/` and `/api/*` with the application's security headers. No PostgreSQL, Clerk, Stripe, `.env`, or migration job is required for this smoke deploy.
