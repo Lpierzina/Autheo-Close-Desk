@@ -2,28 +2,21 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { mockProfessional } from "./professional-support";
 
-test("account API errors stay retryable and recovery loads the signed-in account", async ({ baseURL, context, page }) => {
-  await mockProfessional(context, baseURL!, false);
-  let response = 0;
-  await context.route(`${baseURL}/api/config`, (route) => {
-    switch (response++) {
-      case 0: return route.fulfill({ status: 503, contentType: "text/html", body: "<h1>Service unavailable</h1>" });
-      case 1: return route.fulfill({ json: { professionalEnabled: true, billingEnabled: false } });
-      default: return route.fallback();
-    }
-  });
+for (const [failure, response] of [
+  ["a gateway outage", { status: 503, contentType: "text/html", body: "<h1>Service unavailable</h1>" }],
+  ["an invalid configuration", { json: { professionalEnabled: true, billingEnabled: false } }],
+] as const) {
+  test(`account settings can retry after ${failure}`, async ({ baseURL, context, page }) => {
+    await mockProfessional(context, baseURL!, false);
+    await context.route(`${baseURL}/api/config`, (route) => route.fulfill(response), { times: 1 });
 
-  await page.goto("/account/");
-  const identity = page.getByRole("region", { name: "Close Desk account" });
-  const retry = identity.getByRole("button", { name: "Retry" });
-  await expect(retry).toBeVisible();
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const config = page.waitForResponse(`${baseURL}/api/config`);
-    await retry.click();
-    await config;
-  }
-  await expect(identity).toContainText("Casey Morgan");
-});
+    await page.goto("/account/");
+    const identity = page.getByRole("region", { name: "Close Desk account" });
+    await expect(identity.getByRole("alert")).toContainText("The account service is temporarily unavailable.");
+    await identity.getByRole("button", { name: "Retry" }).click();
+    await expect(identity).toContainText("Casey Morgan");
+  });
+}
 
 test("account settings show identity and plan; optional profile and theme stay separate from deal data", async ({ baseURL, context, page }) => {
   const { log } = await mockProfessional(context, baseURL!, false);
